@@ -62,7 +62,7 @@ v0.18.0 `lsp --check`가 `not inside the astral repository`로 종료될 경우 
 
 ### GitHub Pages 및 Releases
 
-[GitHub Actions](.github/workflows/publish.yml)는 풀 리퀘스트, `main` 푸시, 수동 실행 시 SHA-256을 확인한 `astral-dev` v0.21.0으로 린트·테스트·ZIP 패키징을 검증합니다. 개발용 ZIP은 Pages와 별도로 `scripts/package.sh`가 만든 `dist/chat-translator.zip`을 GitHub Release에 첨부합니다.
+[GitHub Actions](.github/workflows/publish.yml)는 풀 리퀘스트, `main` 푸시, 수동 실행 시 SHA-256을 확인한 `astral-dev` v0.22.0으로 린트·테스트·ZIP 패키징을 검증합니다. 개발용 ZIP은 Pages와 별도로 `scripts/package.sh`가 만든 `dist/chat-translator.zip`을 GitHub Release에 첨부합니다.
 
 `main` 푸시 또는 `main`에서 수동 실행한 경우에만 검증 후 배포합니다. GitHub Pages의 배포 소스는 **GitHub Actions**로 설정하세요. 워크플로는 테스트를 제외한 플러그인과 카탈로그, 설치 페이지를 `_site/`에 모으고 GitHub Actions 시크릿 `ASTRAL_REPO_SIGNING_KEY`에 저장된 개인 키로 카탈로그와 플러그인에 서명합니다. Astral은 카탈로그 서명(`index.toml.sig`)을 최대 512바이트로 제한하므로 Ed25519를 사용합니다. 카탈로그 서명 크기와 플러그인 서명, iOS·Android 진입점 바이트코드를 확인한 뒤 Pages에 게시합니다. `main`에는 배포용 개인 키나 서명·컴파일 결과물을 저장하지 않습니다.
 
