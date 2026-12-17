@@ -1,0 +1,71 @@
+name: Verify and publish
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &install-astral
+        name: Install astral-dev
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location -o astral-dev.tgz \
+            https://github.com/astral-app/astral/releases/download/v0.21.0/astral-dev-x86_64-unknown-linux-gnu.tgz
+          echo 'b7b59be6ed2607caea480b3a4161957c519943839b5a738fcc1d6bf3ca399a23  astral-dev.tgz' | sha256sum --check
+          tar -xzf astral-dev.tgz astral-dev
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: astral-dev lint plugins/chat-translator
+      - run: astral-dev test plugins/chat-translator
+      - run: ASTRAL_DEV="$RUNNER_TEMP/astral-dev" ./scripts/package.sh
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *install-astral
+      - name: Stage Pages
+        run: |
+          plugin=plugins/chat-translator
+          mkdir -p "_site/$plugin"
+          cp index.toml site/index.html _site/
+          cp -R "$plugin"/{manifest.toml,main.lua,lib,i18n} "_site/$plugin/"
+          touch _site/.nojekyll
+      - name: Sign and verify outputs
+        run: |
+          astral-dev sign --keyless _site
+          test -s _site/index.toml.sig
+          test -s _site/plugins/chat-translator/signature
+          test -s _site/plugins/chat-translator/main.ios.luac
+          test -s _site/plugins/chat-translator/main.android.luac
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,22 @@
+id = "oneulffu.chat-translator"
+name = "ChatTranslator"
+description = "Translate incoming and outgoing Discord messages with per-channel language preferences."
+version = "1.0.0"
+min_api_version = "0.2.0"
+icon = "LanguageIcon"
+main = "main.lua"
+permissions = [
+  "commands", "discord.api", "discord.guilds", "discord.messages", "discord.messages.content",
+  "discord.users", "events.gateway", "events.lifecycle", "messages.display", "messages.local",
+  "net.discord", "network", "secrets", "storage", "ui.clipboard", "ui.dialogs", "ui.insert",
+  "ui.message_actions", "ui.toasts",
+]
+network_hosts = [
+  "translate.googleapis.com", "www.bing.com", "api-free.deepl.com", "api.deepl.com",
+  "api.cognitive.microsofttranslator.com", "api-nam.cognitive.microsofttranslator.com",
+  "api-eur.cognitive.microsofttranslator.com", "api-apc.cognitive.microsofttranslator.com",
+  "*.api.cognitive.microsofttranslator.com", "*.cognitiveservices.azure.com",
+]
+
+[[authors]]
+name = "oneulffu"

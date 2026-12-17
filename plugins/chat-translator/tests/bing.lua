@@ -1,0 +1,65 @@
+local host = require("tests.support.host")
+local providers = require("lib.providers")
+local q = require("lib.queue").new()
+local result, reason
+local fn run(value)
+	result, reason = nil,nil
+	return q.request(nil,"interactive",fn(job)
+		return providers.translate(job,{service="bing"},value or "Hi !'()*~","auto","zh-TW")
+	end,fn(data,failure) result,reason = data,failure end)
+end
+local fn bootstrap(tuple,id)
+	host.reply({ok=true,body='IG: "a/b" data-iid="a+b" params_AbusePreventionHelper = ' .. tuple},id)
+end
+local fn translated(value,id)
+	host.reply({ok=true,json={{translations={{text=value}},detectedLanguage={language="en"}}}},id)
+end
+for _, tuple in ipairs({'[1]','[1.0,"x"]','[1,"x",0,0]','[0,"x"]','["1","x"]','[9007199254740992,"x"]',
+	'[true,"x"]','[1,""]','[1,2]','[1,"x",-1]','[1,"x",null]','[1,"' .. ("x"):rep(4097) .. '"]'}) do
+	run()
+	bootstrap(tuple)
+	assert(reason == "response",tuple)
+end
+local cancel = run()
+local cancelled = #host.requests
+cancel()
+assert(host.cancelled[cancelled])
+run()
+local first = #host.requests
+run()
+assert(host.requests[first].options.url == "https://www.bing.com/translator")
+bootstrap('[2,"new",120000]')
+local post = host.requests[#host.requests].options
+assert(post.url:find("IG=a%2Fb&IID=a%2Bb&SFX=1",1,true))
+assert(post.body:find("fromLang=auto-detect&text=Hi%20%21%27%28%29%2A~&token=new&key=2&to=zh-Hant",1,true))
+bootstrap('[1,"old"]',first)
+assert(host.requests[#host.requests].options.body:find("token=new",1,true))
+translated("a\r\nb\rc",first+2)
+assert(result.text == "a\nb\nc" and result.detected == "en")
+local late = #host.requests
+run()
+host.reply({ok=true,json={statusCode=401}})
+bootstrap('[3,"fresh",120000]')
+translated("ok")
+host.reply({ok=true,json={statusCode=403}},late)
+assert(host.requests[#host.requests].options.body:find("token=fresh",1,true))
+translated("ok")
+host.advance(89999)
+run()
+assert(host.requests[#host.requests].options.method == "POST")
+host.reply({ok=true,json={{translations={{text=false}}}}})
+assert(reason == "response")
+host.advance(1)
+run(("a"):rep(2799) .. "\u{E000}0\u{E001} 한")
+assert(host.requests[#host.requests].options.method == "GET")
+bootstrap('[4,"next"]')
+translated("part1")
+assert(host.requests[#host.requests].options.body:find("%EE%80%800%EE%80%81",1,true))
+translated("part2")
+assert(result.text == "part1part2")
+run()
+host.reply({ok=true,body='{"statusCode":null}'})
+bootstrap('[5,"last"]')
+host.reply({ok=true,json={statusCode=500}})
+assert(reason == "bing_session")
+print("bing ok")

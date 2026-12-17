@@ -1,0 +1,8 @@
+dist/
+_site/
+.DS_Store
+*.pem
+*.pub
+*.sig
+*.luac
+plugins/**/signature

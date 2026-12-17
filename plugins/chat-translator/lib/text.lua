@@ -1,0 +1,247 @@
+local languages = require("lib.languages")
+local text = {}
+local OPEN, CLOSE = "\u{E000}", "\u{E001}"
+local token_run = regex.new("/" .. OPEN .. "+(?:[0-9]+" .. CLOSE .. ")?/u")
+local letters = regex.new([[/\p{L}/u]])
+local markup = regex.new([=[/\\[\\`*_~|\[\]()<>#]|`+|<https?:\/\/[^\s>]+>|(?:\]\()?https?:\/\/[^\s<>()`|]+(?:\([^\s<>()`|]*\)[^\s<>()`|]*)*|<a?:[\w~]+:\d+>|<@[!&]?\d+>|<#\d+>|<\/[^:>\r\n]+:\d+>|<t:-?\d+(?::[tTdDfFR])?>|@(?:everyone|here)\b|\[|\*+|_+|~~|\|\||[]+/iu]=])
+local heading = regex.new([=[/^\s*(?:>{1,3}|#{1,3}|-#)[ \t]+/]=])
+local marker = regex.new([=[/(?:^|\n)\s*(?:-#\s*)?(?:\*?\((?:translated|번역됨)\)\*?|translated from\s+[^\n]+|translated by chattranslator|번역됨)\s*$|`\([^`\n]+\s→\s[^`\n]+\)`\s*$/iu]=])
+local scripts = {
+	ko = regex.new([[/^\p{Hangul}+$/u]]),
+	ja = regex.new([[/^[\p{Han}\p{Hiragana}\p{Katakana}ー]+$/u]]),
+	th = regex.new([[/^\p{Thai}+$/u]]),
+	el = regex.new([[/^\p{Greek}+$/u]])
+}
+local kana = regex.new([[/[\p{Hiragana}\p{Katakana}]/u]])
+
+fn text.trim(value)
+	return value:match("^%s*(.-)%s*$")
+end
+
+local fn inline(line, literal, protect)
+	local head_end = select(2, heading:search(line))
+	if head_end then protect(line:sub(1, head_end)) end
+	local cursor = (head_end or 0) + 1
+	local matches, pending = {}, {}
+	local pos = cursor
+	while pos <= #line do
+		local first, last = markup:search(line, pos)
+		if not first then break end
+		local part = line:sub(first, last)
+		local item = { first = first, last = last }
+		if part:sub(1, 1) == "`" then
+			item.tick = part
+		elseif part == "[" then
+			item.skip = true
+			pending.link = item
+		elseif part:sub(1, 2) == "](" then
+			if pending.link then pending.link.skip = false; pending.link = nil end
+			if line:sub(last+1, last+1) == ")" then item.last += 1 end
+		elseif part == "_" or part == "*" then
+			local before, after = line:sub(first-1, first-1), line:sub(last+1, last+1)
+			item.skip = true
+			if pending[part] and before:match("%S") and (part == "*" or not after:match("%w")) then
+				pending[part].skip = false
+				pending[part], item.skip = nil, false
+			elseif after:match("%S") and (part == "*" or not before:match("%w")) then
+				pending[part] = item
+			end
+		end
+		matches[#matches+1] = item
+		pos = item.last + 1
+	end
+	local runs = {}
+	for i = #matches, 1, -1 do
+		local item = matches[i]
+		if item.tick then
+			local closer = runs[item.tick]
+			if closer then item.last = closer else item.skip = true end
+			runs[item.tick] = item.first + #item.tick - 1
+		end
+	end
+	for _, item in ipairs(matches) do
+		if item.first >= cursor and not item.skip then
+			literal(line:sub(cursor, item.first-1))
+			protect(line:sub(item.first, item.last))
+			cursor = item.last + 1
+		end
+	end
+	literal(line:sub(cursor))
+end
+
+local fn fence(line)
+	local start = line:match("^[ \t>]*()")
+	local run = line:match("^```+", start) or line:match("^~~~+", start)
+	if run then return run, start + #run end
+end
+
+fn text.prepare(input)
+	local width, offset = 1, 1
+	while true do
+		local first, last = token_run:search(input, offset)
+		if not first then break end
+		local run = input:sub(first, last):match("^[^0-9]+")
+		width = math.max(width, #run // #OPEN + 1)
+		offset = last + 1
+	end
+	local prefix = OPEN:rep(width)
+	local body, plain, parts = {}, {}, {}
+	local fn literal(fragment)
+		body[#body+1], plain[#plain+1] = fragment, fragment
+	end
+	local fn protect(fragment)
+		body[#body+1] = prefix .. #parts .. CLOSE
+		plain[#plain+1], parts[#parts+1] = " ", fragment
+	end
+	local cursor, opened, block_start, has_fence = 1, nil, nil, false
+	while cursor <= #input do
+		local eol, tail = input:find("[\r\n]", cursor)
+		eol ??= #input + 1
+		tail ??= #input
+		if input:sub(eol, eol+1) == "\r\n" then tail += 1 end
+		local line = input:sub(cursor, eol-1)
+		local run, start = fence(line)
+		if opened then
+			if run and run:sub(1, #opened) == opened and not line:sub(start):find("%S") then
+				protect(input:sub(block_start, eol-1))
+				opened = nil
+			end
+		elseif run then
+			local _, finish = line:find(run, start, true)
+			if finish then
+				protect(line:sub(1, finish))
+				inline(line:sub(finish+1), literal, protect)
+			else
+				opened, block_start, has_fence = run, cursor, true
+			end
+		else
+			inline(line, literal, protect)
+		end
+		if not opened then literal(input:sub(eol, tail)) end
+		cursor = tail + 1
+	end
+	if opened then protect(input:sub(block_start)) end
+	local fn restore(output)
+		local index, result, at = 0, {}, 1
+		while true do
+			local first = output:find(OPEN, at, true)
+			local end_tag = output:find(CLOSE, at, true)
+			if not first and not end_tag then break end
+			local expected = prefix .. index .. CLOSE
+			if not first or not end_tag or index >= #parts or output:sub(first, end_tag + #CLOSE-1) != expected then
+				error("integrity", 0)
+			end
+			index += 1
+			result[#result+1] = output:sub(at, first-1)
+			result[#result+1] = parts[index]
+			at = first + #expected
+		end
+		if index != #parts then error("integrity", 0) end
+		result[#result+1] = output:sub(at)
+		return table.concat(result)
+	end
+	local fn display(limit)
+		local visible_parts, hidden, part_index, length = {}, false, 0, 0
+		for i, fragment in ipairs(body) do
+			local protected = fragment:sub(1,#prefix) == prefix
+			if protected then
+				part_index += 1
+				fragment = parts[part_index]
+			end
+			if fragment == "||" then
+				hidden = not hidden
+				fragment = hidden and "▰▰▰" or ""
+			elseif hidden then fragment = "" end
+			local size = astral.text.length(fragment)
+			if limit > 0 and length + size > limit then
+				if not protected then visible_parts[i] = astral.text.truncate(fragment, limit-length, "") end
+				return table.concat(visible_parts) .. "…", true
+			end
+			length += size
+			visible_parts[i] = fragment
+		end
+		return table.concat(visible_parts), false
+	end
+	local visible = table.concat(plain)
+	return { body = table.concat(body), plain = visible, restore = restore, display = display,
+		has_fence = has_fence, meaningful = letters:search(visible) != nil }
+end
+
+-- Bing counts UTF-16 units, not bytes or graphemes.
+local fn units(value)
+	local count = 0
+	for _, point in utf8.codes(value) do count += point >= 0x10000 and 2 or 1 end
+	return count
+end
+fn text.message_chunks(value, limit, measure)
+	measure ??= units
+	local chunks, current = {}, {}
+	local total, boundary, before = 0, 0, 0
+	local fn add(unit)
+		local size = measure(unit)
+		if size > limit then error("too_long", 0) end
+		if total + size > limit then
+			if boundary == 0 or total - before + size > limit then boundary, before = #current, total end
+			chunks[#chunks+1] = table.concat(current, "", 1, boundary)
+			current = table.move(current, boundary+1, #current, 1, {})
+			total, boundary, before = total - before, 0, 0
+		end
+		current[#current+1] = unit
+		total += size
+		if unit:match("^%s") then boundary, before = #current, total end
+	end
+	local at = 1
+	while at <= #value do
+		local first, last = token_run:search(value, at)
+		for _, unit in ipairs(astral.text.graphemes(value:sub(at, first and first-1 or #value))) do add(unit) end
+		if not first then break end
+		add(value:sub(first, last))
+		at = last + 1
+	end
+	if #current > 0 then chunks[#chunks+1] = table.concat(current) end
+	return chunks
+end
+
+local fn same_script(plain, target)
+	local code = languages.google_code(target)
+	if not scripts[code] then return false end
+	local chars, pos = {}, 1
+	while true do
+		local a,b = letters:search(plain, pos)
+		if not a then break end
+		chars[#chars+1], pos = plain:sub(a,b), b+1
+	end
+	local word = table.concat(chars)
+	return scripts[code]:search(word) and (code != "ja" or kana:search(word))
+end
+
+fn text.skip_reason(input, prepared, target, rules, manual)
+	if not manual and rules.skip_code and prepared.has_fence then return "code_block" end
+	if not prepared.meaningful then return "nothing" end
+	if manual then return end
+	if input:match("^%s*/") or rules.skip_translated and marker:search(input) then return "nothing" end
+	if rules.skip_same and same_script(prepared.plain, target) then return "same" end
+	if rules.max_chars > 0 and astral.text.length(input) > rules.max_chars then return "too_long" end
+	local _, breaks = input:gsub("\r\n", "\n"):gsub("[\r\n]", "")
+	if rules.max_lines > 0 and breaks >= rules.max_lines then return "too_many_lines" end
+end
+
+fn text.result_reason(result, input, target, rules)
+	if rules.skip_same and (languages.google_code(result.detected) == languages.google_code(target)
+		or text.trim(input) == text.trim(result.text)) then return "same" end
+	if result.service == "google" and result.confidence and result.confidence < rules.confidence then return "low_confidence" end
+end
+
+fn text.resolve(global, overrides, channel, guild)
+	local prefs = {}
+	for _, layer in ipairs({ global, overrides["guild:" .. (guild or "")] or {}, overrides["channel:" .. (channel or "")] or {} }) do
+		for key, value in pairs(layer) do prefs[key] = value end
+	end
+	return prefs
+end
+
+fn text.ignored(overrides, channel, guild, user)
+	return overrides["channel:" .. (channel or "")]?.ignored or overrides["guild:" .. (guild or "")]?.ignored
+		or overrides["user:" .. (user or "")]?.ignored or false
+end
+return text

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatTranslator for Astral</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f5f7fc;
+      color: #182039;
+      font: 1rem/1.6 system-ui, sans-serif;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
+    main { max-width: 34rem; margin: auto; padding: 10vh 1.25rem 3rem; }
+    h1 { margin: 0; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }
+    p { margin: .5rem 0 1.5rem; }
+    a { color: #3546b4; text-underline-offset: .2em; }
+    .add {
+      display: block;
+      padding: .9rem;
+      text-align: center;
+      color: white;
+      background: #3546b4;
+      border-radius: .8rem;
+      text-decoration: none;
+      font-weight: 650;
+    }
+    .add:hover { background: #26358c; }
+    dl { padding: 1.25rem; background: white; border-radius: .8rem; }
+    dt { font-weight: 600; color: #4c5670; }
+    dd { margin: .25rem 0 0; user-select: all; }
+    dd + dt { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 lang="en">ChatTranslator</h1>
+    <p>Discord 메시지 번역 플러그인 · <span lang="en">Discord translation for Astral</span></p>
+    <a class="add" href="astral://repo/add?url=https%3A%2F%2Foneulddu.github.io%2Fastral-chat-translator%2Findex.toml&amp;key=sigstore%3Agithub%3Aoneulddu%2Fastral-chat-translator&amp;name=ChatTranslator">Astral에 저장소 추가 · <span lang="en">Add to Astral</span></a>
+    <dl>
+      <dt>카탈로그 주소 · <span lang="en">Catalog URL</span></dt>
+      <dd><code>https://oneulddu.github.io/astral-chat-translator/index.toml</code></dd>
+      <dt>서명 키 · <span lang="en">Sigstore key</span></dt>
+      <dd><code>sigstore:github:oneulddu/astral-chat-translator</code></dd>
+    </dl>
+    <a href="https://github.com/oneulddu/astral-chat-translator">소스 코드 · <span lang="en">GitHub</span></a>
+  </main>
+</body>
+</html>
