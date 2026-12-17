@@ -4,16 +4,34 @@ assert(host.count(host.settings) <= 32 and host.count(host.buttons) <= 16 and ho
 assert(#host.choices.in_from == 134)
 local node = {channel_id="1",guild_id="7"}
 local header = host.inserts["search.entry"]
-assert(header.path == "^" and header.build(node).color == "text")
-header.press(node,"toggle")
-assert(header.build(node).color != "text")
 local composer = host.inserts["composer.expressions"]
+local fn assert_icons(color)
+	assert(header.build(node).color == color, "header: expected " .. color)
+	assert(composer.build(node).children[1].color == color, "composer: expected " .. color)
+end
+assert(header.path == "^")
+assert_icons("text")
+header.press(node,"toggle")
+assert_icons(0xFF23A559)
 host.stored["channels:00000000000000000007:00000000000000000001"] = {name="lobby"}
 composer.press(node,"quick")
 local status = host.sheet.spec.items[1]
 assert(status.type == "column" and status.background and status.items[2].text == "#lobby\nguild#7")
 assert(host.option("In · On").style == "primary" and host.option("Out · Off").style == "secondary")
 assert(host.option("Once · Off").style == "secondary")
+host.choose("Out · Off")
+assert_icons(0xFFA855F7)
+composer.press(node,"quick")
+host.choose("Once · Off")
+assert_icons(0xFFF0B232)
+composer.press(node,"quick")
+host.choose("Once · On")
+header.press(node,"toggle")
+assert_icons(0xFF38BDF8)
+composer.press(node,"quick")
+host.choose("Out · On")
+header.press(node,"toggle")
+composer.press(node,"quick")
 host.choose("Languages")
 host.choose("Incoming target · Korean")
 assert(host.sheet.spec.header[1].change_action == "search")

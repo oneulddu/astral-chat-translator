@@ -8,7 +8,7 @@ local ui = require("lib.sheet")
 local style = astral.ButtonStyle
 local controls = {}
 local ICON <const> = "res://ic_mana_language"
-local GREEN, GOLD = "#23A559", "#F0B232"
+local GREEN, SKY_BLUE, PURPLE, GOLD = "#23A559", "#38BDF8", "#A855F7", "#F0B232"
 local PAGE_SIZE = 20
 
 local fn state(value)
@@ -371,12 +371,22 @@ fn controls.new(rt, send)
 		if not context.channel_id then return i18n.notify("no_channel") end
 		send(channel,input)
 	end
+	local fn icon_color(channel)
+		if channel and rt.once:has(channel) then return GOLD end
+		local guild = rt.guild(channel)
+		local channel_rule = channel and rt.overrides["channel:" .. channel]
+		local guild_rule = guild and rt.overrides["guild:" .. guild]
+		local incoming = channel_rule?.incoming ?? guild_rule?.incoming ?? config.incoming
+		local outgoing = channel_rule?.outgoing ?? guild_rule?.outgoing ?? config.outgoing
+		if incoming then return outgoing and PURPLE or GREEN end
+		return outgoing and SKY_BLUE or "text"
+	end
 	fn panels.register()
 		astral.ui.insert({ id = "search.entry", path = "^" }, fn(node)
 			local channel = rt.track(node)
 			if not channel then return nil end
 			return {type = "image", icon = ICON, width = 24, height = 24, margin = 6, label = label("incoming"),
-				color = rt.preferences(channel).incoming and GREEN or "text", position = astral.InsertPosition.Start, action = "toggle"}
+				color = icon_color(channel), position = astral.InsertPosition.Start, action = "toggle"}
 		end, fn(node)
 			local channel = rt.track(node)
 			if channel then toggle("channel",channel,"incoming") end
@@ -384,7 +394,7 @@ fn controls.new(rt, send)
 		local composer = { label = label("status"), icon = ICON }
 		composer.visible = fn(node)
 			local channel = rt.track(node)
-			composer.color = channel and rt.once:has(channel) and GOLD or rt.preferences(channel).outgoing and GREEN or "text"
+			composer.color = icon_color(channel)
 			composer.label = label("status")
 			return true
 		end
