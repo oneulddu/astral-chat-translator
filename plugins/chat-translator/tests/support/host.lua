@@ -2,7 +2,7 @@ astral.platform = ASTRAL_TEST_PLATFORM
 local host = {
 	now = 1000000, account = "111", requests = {}, cancelled = {}, timers = {}, max_timers = 0,
 	files = {}, secrets = {}, storage = {}, settings = {}, buttons = {}, choices = {}, notices = {},
-	toasts = {}, hooks = {}, actions = {}, inserts = {}, keys = {}, events = {}, displayed = {}, held = {},
+	toasts = {}, hooks = {}, actions = {}, inserts = {}, keys = {}, events = {}, held = {},
 	released = {}, responded = {}, deleted = {}, posted = {}, messages = {}, guilds = {}, stored = {}
 }
 fn host.count(values)
@@ -198,10 +198,14 @@ end
 astral.commands = {register = fn(spec) host.command = spec end}
 astral.keys = {register = fn(spec,callback) host.keys[spec.modifiers[2]] = callback end}
 astral.messages = {
-	set_text = fn(_channel,id,value,options) host.displayed[id] = value and {text = value, note = options.note} end,
 	delete_local = fn(_channel,id) host.deleted[id] = true end
 }
+host.displayed = setmetatable({}, {__index=fn(_, id)
+	local spans = host.transform({}, {message_id=id})
+	return spans and spans[1]
+end})
 astral.ui = {
+	text_transform = fn(callback) host.transform = callback end,
 	refresh = fn() end,
 	toast = fn(title) host.toasts[#host.toasts+1] = title end,
 	copy = fn(value) host.copied = value end,

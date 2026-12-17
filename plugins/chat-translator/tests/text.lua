@@ -15,13 +15,36 @@ local collision = text.prepare(literal)
 assert(collision.restore(collision.body) == literal)
 local strict = text.prepare("<@1><@2>")
 local a,b = "\u{E000}0\u{E001}", "\u{E000}1\u{E001}"
-for _, broken in ipairs({a,a..a..b,b..a,a..b..a,a..b.."\u{E000}9\u{E001}",a.."\u{E000}01\u{E001}",a.."x"}) do
+assert(strict.restore(b..a) == "<@2><@1>")
+assert(strict.restore("\u{E000} 1\t\u{E001} 에게 "..a) == "<@2> 에게 <@1>")
+local c,d,e = "\u{E000}2\u{E001}", "\u{E000}3\u{E001}", "\u{E000}4\u{E001}"
+local spoiler = text.prepare("Look ||`secret`<@9>||<@1>")
+assert(spoiler.restore("봐 "..e..a..c..b..d) == "봐 <@1>||<@9>`secret`||")
+for _, leaked in ipairs({b..a..c..d..e,a..b..d..c..e,a..e..b..d..c,a.."||"..b..c..d..e}) do
+	local ok, reason = pcall(spoiler.restore, leaked)
+	assert(not ok and reason == "integrity")
+end
+local tags <const> = "<id:customize><id:browse><id:guide><id:linked-roles><id:home><t:123:s><t:-5:S>"
+local special = text.prepare(tags)
+assert(not special.meaningful and special.restore(special.body) == tags)
+for _, broken in ipairs({a,a..a..b,b..b,a..b..a,a..b.."\u{E000}9\u{E001}",a.."\u{E000}01\u{E001}",a.."x",
+	"\u{E001}"..b..a,a.."\u{E000}1 0\u{E001}",b.."\u{E000}0",b.."\u{E000}x\u{E001}"}) do
 	local ok, reason = pcall(strict.restore,broken)
 	assert(not ok and reason == "integrity")
 end
 local chunks = text.message_chunks("a😀" .. a .. "\r\n한",3)
 assert(#chunks == 3 and chunks[1] == "a😀" and chunks[2] == a and chunks[3] == "\r\n한")
 assert(not pcall(text.message_chunks,a,2))
+local prefix = ("가"):rep(211)
+for _index, emoji in ipairs({"👍🏽","👩‍💻"}) do
+	local pieces = text.byte_chunks(prefix..emoji,639)
+	assert(#pieces == 2 and pieces[1] == prefix and pieces[2] == emoji)
+	for _, piece in ipairs(pieces) do assert(#piece <= 639 and utf8.len(piece)) end
+end
+local oversized = "e"..("\u{301}"):rep(320)
+local split = text.byte_chunks(oversized,639)
+assert(table.concat(split) == oversized)
+for _, piece in ipairs(split) do assert(#piece <= 639 and utf8.len(piece)) end
 assert(text.prepare("a `code` ||secret||").display(4) == "a …")
 assert(not text.prepare("a ||secret|| b").display(0):find("secret"))
 local rules = {skip_code=true,skip_same=true,skip_translated=true,max_chars=40,max_lines=2,confidence=0.6}

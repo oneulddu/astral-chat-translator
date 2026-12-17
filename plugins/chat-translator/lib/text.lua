@@ -4,7 +4,7 @@ local OPEN, CLOSE = "\u{E000}", "\u{E001}"
 local token_run = regex.new("/" .. OPEN .. "+(?:[0-9]+" .. CLOSE .. ")?/u")
 local letters = regex.new([[/\p{L}/u]])
 local nonletters = regex.new([[/\P{L}+/gu]])
-local markup = regex.new([=[/\\[\\`*_~|\[\]()<>#]|`+|<https?:\/\/[^\s>]+>|(?:\]\()?https?:\/\/[^\s<>()`|]+(?:\([^\s<>()`|]*\)[^\s<>()`|]*)*|<a?:[\w~]+:\d+>|<@[!&]?\d+>|<#\d+>|<\/[^:>\r\n]+:\d+>|<t:-?\d+(?::[tTdDfFR])?>|@(?:everyone|here)\b|\[|\*+|_+|~~|\|\||[]+/iu]=])
+local markup = regex.new([=[/\\[\\`*_~|\[\]()<>#]|`+|<https?:\/\/[^\s>]+>|(?:\]\()?https?:\/\/[^\s<>()`|]+(?:\([^\s<>()`|]*\)[^\s<>()`|]*)*|<a?:[\w~]+:\d+>|<@[!&]?\d+>|<#\d+>|<\/[^:>\r\n]+:\d+>|<t:-?\d+(?::[tTdDfFRsS])?>|<id:(?:customize|browse|guide|linked-roles|home)>|@(?:everyone|here)\b|\[|\*+|_+|~~|\|\||[]+/iu]=])
 local heading = regex.new([=[/^\s*(?:>{1,3}|#{1,3}|-#)[ \t]+/]=])
 local marker = regex.new([=[/(?:^|\n)\s*(?:-#\s*)?(?:\*?\((?:translated|번역됨)\)\*?|translated from\s+[^\n]+|translated by chattranslator|번역됨)\s*$|`\([^`\n]+\s→\s[^`\n]+\)`\s*$/iu]=])
 local scripts = {
@@ -17,6 +17,22 @@ local kana = regex.new([[/[\p{Hiragana}\p{Katakana}]/u]])
 
 fn text.trim(value)
 	return value:match("^%s*(.-)%s*$")
+end
+
+fn text.byte_chunks(value, limit)
+	local chunks, first = {}, 1
+	while #value-first+1 > limit do
+		local boundary = utf8.offset(value, 0, first+limit)
+		if boundary == first then error("too_long", 0) end
+		-- Include the first overflowing codepoint so the final grapheme is never cut short.
+		local window = value:sub(first,utf8.offset(value,2,boundary)-1)
+		local count = astral.text.length(window)
+		local chunk = count == 1 and value:sub(first,boundary-1) or astral.text.truncate(window,count-1,"")
+		chunks[#chunks+1] = chunk
+		first += #chunk
+	end
+	chunks[#chunks+1] = value:sub(first)
+	return chunks
 end
 
 local fn inline(line, literal, protect)
@@ -87,11 +103,14 @@ fn text.prepare(input)
 	end
 	local prefix = OPEN:rep(width)
 	local body, plain, parts = {}, {}, {}
+	local hidden, inside = {}, false
 	local fn literal(fragment)
 		body[#body+1], plain[#plain+1] = fragment, fragment
 	end
 	local fn protect(fragment)
 		body[#body+1] = prefix .. #parts .. CLOSE
+		if fragment == "||" then inside = not inside
+		elseif inside then hidden[#parts+1] = true end
 		plain[#plain+1], parts[#parts+1] = " ", fragment
 	end
 	local cursor, opened, block_start, has_fence = 1, nil, nil, false
@@ -123,49 +142,76 @@ fn text.prepare(input)
 	end
 	if opened then protect(input:sub(block_start)) end
 	local fn restore(output)
-		local index, result, at = 0, {}, 1
+		local seen, count, result, at = {}, 0, {}, 1
+		local masked = false
+		if next(hidden) and output:find("||", 1, true) then error("integrity", 0) end
 		while true do
 			local first = output:find(OPEN, at, true)
 			local end_tag = output:find(CLOSE, at, true)
 			if not first and not end_tag then break end
-			local expected = prefix .. index .. CLOSE
-			if not first or not end_tag or index >= #parts or output:sub(first, end_tag + #CLOSE-1) != expected then
+			if not first or not end_tag or output:sub(first,first+#prefix-1) != prefix then
 				error("integrity", 0)
 			end
-			index += 1
+			local digits = output:sub(first+#prefix,end_tag-1):match("^%s*([0-9]+)%s*$")
+			local index = digits and tonumber(digits)
+			if not index or tostring(index) != digits or not parts[index+1] or seen[index] then error("integrity", 0) end
+			local part = parts[index+1]
+			if part == "||" then
+				if output:sub(first-1,first-1) == "\\" then error("integrity", 0) end
+				masked = not masked
+			elseif masked != (hidden[index+1] or false) then error("integrity", 0) end
+			seen[index], count = true, count+1
 			result[#result+1] = output:sub(at, first-1)
-			result[#result+1] = parts[index]
-			at = first + #expected
+			result[#result+1] = part
+			at = end_tag + #CLOSE
 		end
-		if index != #parts then error("integrity", 0) end
+		if count != #parts then error("integrity", 0) end
 		result[#result+1] = output:sub(at)
 		return table.concat(result)
 	end
 	local fn display(limit)
 		if limit == 0 and not input:find("||", 1, true) then return input, false end
-		local visible_parts, hidden, part_index, length = {}, false, 0, 0
+		local visible_parts, masked, part_index, length, bytes = {}, false, 0, 0, 0
 		for i, fragment in ipairs(body) do
 			local protected = fragment:sub(1,#prefix) == prefix
 			if protected then
 				part_index += 1
 				fragment = parts[part_index]
 			end
+			local raw_bytes = #fragment
 			if fragment == "||" then
-				hidden = not hidden
-				fragment = hidden and "▰▰▰" or ""
-			elseif hidden then fragment = "" end
+				masked = not masked
+				fragment = masked and "▰▰▰" or ""
+			elseif masked then fragment = "" end
 			local size = astral.text.length(fragment)
 			if limit > 0 and length + size > limit then
 				if not protected then visible_parts[i] = astral.text.truncate(fragment, limit-length, "") end
-				return table.concat(visible_parts) .. "…", true
+				return table.concat(visible_parts) .. "…", true, bytes + #(visible_parts[i] or "")
 			end
+			bytes += raw_bytes
 			length += size
 			visible_parts[i] = fragment
 		end
-		return table.concat(visible_parts), false
+		return limit > 0 and not input:find("||",1,true) and input or table.concat(visible_parts), false
+	end
+	-- Keep only alternating prose/token byte lengths, not three run tables per retained row.
+	local fn layout()
+		if #parts == 0 then return end
+		local lengths, part, prose = {}, 0, 0
+		for _, fragment in ipairs(body) do
+			if fragment:sub(1,#prefix) == prefix then
+				part += 1
+				lengths[part] = utf8.char(prose, #parts[part])
+				prose = 0
+			else
+				prose += #fragment
+			end
+		end
+		lengths[part+1] = utf8.char(prose)
+		return table.concat(lengths)
 	end
 	local visible = table.concat(plain)
-	return { body = table.concat(body), plain = visible, restore = restore, display = display,
+	return { body = table.concat(body), plain = visible, restore = restore, display = display, layout = layout,
 		has_fence = has_fence, meaningful = letters:search(visible) != nil }
 end
 

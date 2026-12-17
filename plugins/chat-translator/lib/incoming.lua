@@ -1,4 +1,5 @@
 local text = require("lib.text")
+local spans = require("lib.spans")
 local queue = require("lib.queue")
 local providers = require("lib.providers")
 local languages = require("lib.languages")
@@ -6,6 +7,8 @@ local i18n = require("lib.i18n")
 local label = i18n.label
 local incoming = {}
 local RETAINED, EDIT_MS, OVERLAY_BYTES = 512, 350, 8000
+local INSERT_BYTES <const> = 639
+local INSERT_NODES <const> = 32
 
 fn incoming.register(rt, panels)
 	local config = rt.config
@@ -13,12 +16,6 @@ fn incoming.register(rt, panels)
 	-- Coalesced requests deliver the same result object to every matching row.
 	local views = setmetatable({}, {__mode = "k"})
 	local order = {}
-	local fn restore(row)
-		if row.replaced then
-			astral.messages.set_text(row.channel, row.id, nil)
-			row.replaced = false
-		end
-	end
 	local fn drop(id, newest)
 		local row = rows:peek(id)
 		if not row then return end
@@ -29,7 +26,7 @@ fn incoming.register(rt, panels)
 		end
 		if row.cancel then row.cancel() end
 		if row.edit then row.edit() end
-		restore(row)
+		if not newest and row.shown and row.replaced then astral.ui.refresh() end
 	end
 	rt.reset[#rt.reset+1] = fn(switched)
 		while #order > 0 do drop(order[#order], true) end
@@ -39,25 +36,19 @@ fn incoming.register(rt, panels)
 		local locale = i18n.locale()
 		return languages.name(row.result.detected, locale) .. " → " .. languages.name(row.target, locale)
 	end
-	local fn present(row)
-		local compact = config.display == "compact"
-		if row.shown and config.replace_message_content and config.display != "dual" and #row.result.text <= OVERLAY_BYTES then
-			local note = not compact and not config.simple_mode and pair(row) or nil
-			local value = (row.expanded or not row.long) and row.result.text or row.short
-			if #value <= OVERLAY_BYTES then
-				astral.messages.set_text(row.channel, row.id, value, { note = note })
-				row.replaced = true
-			else restore(row) end
-		else restore(row) end
-		astral.ui.refresh()
-	end
+	astral.ui.text_transform(fn(original, ctx)
+		local row = rows:peek(ctx.message_id)
+		if not row or not row.shown or not row.replaced then return end
+		return spans.render(row, original)
+	end)
 	local fn flip(row)
 		row.shown = not row.shown
-		present(row)
+		astral.ui.refresh()
 	end
 	local fn expand(row)
 		row.expanded = not row.expanded
-		present(row)
+		row.page = 1
+		astral.ui.refresh()
 	end
 	local fn explain(row, reason, manual)
 		if manual then i18n.notify(reason) end
@@ -85,18 +76,25 @@ fn incoming.register(rt, panels)
 		row.attempted, row.target, row.reason = true, prefs.in_to, nil
 		row.cancel = rt.request(row.channel, row.content, prepared, prefs.in_from, row.target, manual, refresh, fn(result, reason)
 			if reason == "cancelled" or generation != rt.generation or rows:peek(row.id) != row then return end
+			row.cancel = nil
 			if not manual and result then reason = text.result_reason(result, row.content, row.target, config) end
 			if reason then return explain(row, reason, manual) end
-			row.result, row.shown, row.expanded = result, manual or config.display != "toggle", false
+			row.result, row.shown, row.expanded, row.page = result, manual or config.display != "toggle", false, 1
 			local view = views[result]
 			if not view then
 				local formatted = text.prepare(result.text)
-				local short, long = formatted.display(config.collapse_at)
-				view = {short = short, long = long, full = formatted.display(0), original = prepared.display(0)}
+				local short, long, stop = formatted.display(config.collapse_at)
+				view = {short = short, long = long, stop = stop, full = long and formatted.display(0) or short}
+				view.replace = config.replace_message_content and config.display != "dual" and #result.text <= OVERLAY_BYTES
+				if view.replace then
+					view.source = prepared.layout()
+					if view.source then view.translated = formatted.layout() end
+					if config.show_original then view.original = prepared.display(0) end
+				end
 				views[result] = view
 			end
-			row.short, row.long, row.full, row.original = view.short, view.long, view.full, view.original
-			present(row)
+			row.view, row.long, row.replaced = view, view.long, view.replace
+			astral.ui.refresh()
 		end)
 		if previous then previous() end
 	end
@@ -194,6 +192,20 @@ fn incoming.register(rt, panels)
 		return {type = "text", text = value, size = size, color = action and "#5865F2" or size <= 12 and "#949BA4" or "text",
 			action = action, label = action and value or nil}
 	end
+	local fn lines(items, controls, value, size, page)
+		local chunks = text.byte_chunks(value, INSERT_BYTES)
+		local capacity = INSERT_NODES - 1 - #items - #controls
+		if #chunks > capacity then
+			capacity -= 2
+			local pages = math.ceil(#chunks / capacity)
+			local position = page .. "/" .. pages
+			if page > 1 then controls[#controls+1] = line("← " .. position, 13, "page-" .. (page-1)) end
+			if page < pages then controls[#controls+1] = line(position .. " →", 13, "page-" .. (page+1)) end
+		end
+		for i = (page-1)*capacity+1, math.min(page*capacity,#chunks) do
+			items[#items+1] = line(chunks[i], size)
+		end
+	end
 	astral.ui.insert({ id = "message.content:" }, fn(node)
 		local row = lookup(node)
 		if not row then return nil end
@@ -207,24 +219,34 @@ fn incoming.register(rt, panels)
 		if row.reason and config.show_failure_reasons then return line(i18n.reason(row.reason), 12) end
 		if not row.result then return nil end
 		if not row.shown then return config.display == "toggle" and line(label("show"), 13, "flip") or nil end
-		local items = {}
+		local items, controls = {}, {}
 		local compact = config.display == "compact"
-		if not row.replaced then
-			items[#items+1] = line(row.expanded and row.full or row.short, compact and 13 or 16)
-			if not compact and not config.simple_mode then items[#items+1] = line(pair(row),12) end
-		elseif config.show_original and not compact and config.display != "dual" then
-			items[#items+1] = line(label("original"), 12)
-			items[#items+1] = line(row.original, 14)
+		if not compact and not config.simple_mode then
+			local footer = row.replaced and items or controls
+			footer[#footer+1] = line(pair(row),12)
 		end
-		if row.long then items[#items+1] = line(label(row.expanded and "collapse" or "expand"), 13, "expand") end
-		if config.display == "toggle" then items[#items+1] = line(label("hide"),13,"flip") end
+		if row.long then controls[#controls+1] = line(label(row.expanded and "collapse" or "expand"), 13, "expand") end
+		if config.display == "toggle" then controls[#controls+1] = line(label("hide"),13,"flip") end
+		if not row.replaced then
+			lines(items, controls, row.expanded and row.view.full or row.view.short, compact and 13 or 16, row.page)
+		elseif config.show_original and not compact then
+			items[#items+1] = line(label("original"), 12)
+			lines(items, controls, row.view.original, 14, row.page)
+		end
+		table.move(controls,1,#controls,#items+1,items)
 		if #items == 0 then return nil end
+		if row.replaced and #items == 1 then return items[1] end
 		return {type = "view", padding = compact and 2 or 8, radius = 8, background = not compact and "surface" or nil, children = items}
 	end, fn(node, action)
 		rt.observe()
 		local row = rows:get(node.message_id)
 		if not row or not row.result then return end
-		if action == "expand" then expand(row) elseif action == "flip" then flip(row) end
+		if action == "expand" then expand(row)
+		elseif action == "flip" then flip(row)
+		else
+			local page = action:match("^page%-(%d+)$")
+			if page then row.page = tonumber(page); astral.ui.refresh() end
+		end
 	end)
 	local fn action(key, icon, title, callback)
 		astral.ui.message_action(label(key), fn(node)

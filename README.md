@@ -37,15 +37,17 @@ Astral API 0.2.0 이상, 개발자 모드와 `astral-dev`가 필요합니다. �
 | 설정·다국어 | `astral.settings` 값 30개, 버튼 8개, 안내 1개. 언어는 `searchable` 선택지(최대 256개). 기기 번역은 `i18n/*.toml`, 즉시 전환되는 문구는 `lib/i18n.lua`. 고급 설정은 별도 섹션입니다. |
 | 계정·예외 | `discord.me`, Gateway `READY`/`USER_UPDATE`, `storage`의 계정별 `ct:overrides:<id>`(총 512 KiB). `channel_guild`·`GUILD_CREATE`·`stored`로 서버를 찾습니다. |
 | 수신·기록 | `events.on`의 Gateway 메시지 이벤트·`MessagesAhead`, `net.intercept` GET 응답, `discord.message`. 수정은 350 ms 후 번역합니다. |
-| 화면 대체·복구 | `messages.set_text`는 로컬 오버레이입니다. 서버나 Discord 캐시를 수정하지 않아 복구 로그가 필요 없습니다. 원상 복구는 nil, 최대 512개·본문 8,000바이트·주석 48바이트입니다. 초과·이중 표시는 `ui.insert` 카드로 처리합니다. 일반 텍스트 카드에서는 스포일러 내용을 가립니다. |
+| 화면 대체·복구 | `ui.text_transform`으로 Discord가 그린 멘션·이모지·링크·서식을 재사용합니다. 원문을 볼 때는 변환을 중단합니다. 서버와 Discord 캐시는 수정하지 않습니다. 언어는 본문 아래 작게 표시하고 간결·단순 모드에서는 생략합니다. 8,000바이트 초과·이중 표시는 `ui.insert` 일반 텍스트 카드로 처리하며 스포일러는 가립니다. |
 | 메뉴·도구 | `ui.message_action`, `ui.menu_action`, `ui.insert`, `ui.composer_button`, `ui.sheet`, `commands.register`, iOS 전용 `keys.register`. 팝오버는 호스트가 채널/서버 ID를 제공할 때만 표시합니다. 클립보드는 16 KiB까지입니다. |
 | 발신·실패 복구 | 양쪽 OS 모두 `net.intercept` POST → `HOLD` → `release` 또는 `respond`와 `messages.delete_local`. 중지·재로딩 시 호스트가 보류 응답을 무시할 수 있어 보류 전에 원본 본문을 빈 JSON 객체로 바꾸고 승인된 전송에만 본문을 넣습니다. 미리보기 취소·복사·중지는 로컬 대기 메시지를 지웁니다. JSON 이외의 요청과 multipart 첨부는 변경하지 않습니다. `/ct`는 `discord.request`로 전송합니다. |
 | 네트워크·큐 | `net.request`/`cancel`, `time.after`/`cancel` 한 개로 타이머 공유. 기본 동시 4개, 수동 32·자동 96 대기, 대기 10초·요청 15초. 응답은 1 MiB, 64 KiB 초과 JSON은 `json.decode`. Google은 인코딩한 URL 전체가 4,096바이트 이하가 되도록, Bing은 UTF-16 2,800단위로 분할합니다. |
 | 캐시 | `crypto.sha256`, `files`의 `ct-cache-<id>.json`. 기본 30일, 계정당 최대 1,500개 또는 직렬화 기준 512 KiB 중 먼저 도달한 한도를 적용합니다. Lua 힙 8 MiB 안에 읽기·쓰기 여유를 남기기 위해 오래 쓰지 않은 항목부터 비우며, 기존 한도 초과 파일은 읽지 않고 초기화합니다. 3초 유휴·15초 최대 지연, 조회 순서 쓰기는 60초 간격입니다. |
 
+Astral v0.21.0은 원문 토큰과 화면 요소의 대응 위치를 제공하지 않습니다. 구조가 맞지 않으면 잘못된 링크를 붙이지 않고 원문 아래 일반 텍스트 번역을 덧붙입니다. 이때나 카드에서는 태그가 문자로 보일 수 있습니다. 호스트가 메시지당 첫 텍스트 노드만 추적하므로 여러 블록으로 나뉜 메시지의 나머지 블록은 원문으로 남을 수 있습니다. 512개를 넘는 스팬은 변환할 수 없고, 다른 플러그인의 `messages.set_text`가 활성화되면 변환이 실행되지 않습니다.
+
 ### 권한
 
-`discord.messages`, `discord.messages.content`, `discord.guilds`, `discord.users`, `events.gateway`는 메시지·사용자·서버를 확인합니다. `events.lifecycle`은 백그라운드 캐시 저장 및 복귀 시 계정 확인에 사용합니다. `messages.display`, `messages.local`, `net.discord`, `discord.api`는 로컬 표시와 전송 처리에 필요합니다. `network`는 매니페스트에 지정된 번역 호스트만, `storage`와 `secrets`는 각각 일반 데이터와 API 키에 사용합니다. `commands`, `ui.insert`, `ui.message_actions`, `ui.dialogs`, `ui.toasts`, `ui.clipboard`는 명령·조작·표시·복사용이며 `internal`은 사용하지 않습니다.
+`discord.messages`, `discord.messages.content`, `discord.guilds`, `discord.users`, `events.gateway`는 메시지·사용자·서버를 확인합니다. `events.lifecycle`은 백그라운드 캐시 저장 및 복귀 시 계정 확인에 사용합니다. `ui.text`, `messages.local`, `net.discord`, `discord.api`는 로컬 표시와 전송 처리에 필요합니다. `network`는 매니페스트에 지정된 번역 호스트만, `storage`와 `secrets`는 각각 일반 데이터와 API 키에 사용합니다. `commands`, `ui.insert`, `ui.message_actions`, `ui.dialogs`, `ui.toasts`, `ui.clipboard`는 명령·조작·표시·복사용이며 `internal`은 사용하지 않습니다.
 
 ## 검사·패키징·배포
 
