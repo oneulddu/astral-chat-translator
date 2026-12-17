@@ -1,6 +1,37 @@
+$if ASTRAL_IOS then
+	local fn client()
+		for name in pairs(package.loaded) do package.loaded[name] = nil end
+		astral = {}
+		return require("tests.support.host")
+	end
+	local missing = client()
+	astral.keys = nil
+	missing.start()
+	astral.on_stop()
+	local absent = client()
+	astral.keys.register = nil
+	absent.start()
+	astral.on_stop()
+	local broken = client()
+	astral.keys.register = fn() error("invalid modifier",0) end
+	local ok, reason = pcall(broken.start)
+	assert(not ok and tostring(reason):find("invalid modifier",1,true))
+	astral.on_stop()
+	local supported = client()
+	supported.start()
+	local channel = {channel_id="5"}
+	supported.inserts["search.entry"].build(channel)
+	supported.keys.shift()
+	assert(supported.storage["ct:overrides:111"]["channel:5"].incoming)
+	supported.keys.option()
+	assert(supported.inserts["composer.expressions"].build(channel).children[1].color == 0xFFF0B232)
+	astral.on_stop()
+	client()
+$end
 local host = require("tests.support.host")
 local dispatch = astral.DispatchType
 host.account = nil
+astral.keys.register = fn() error("astral.keys.register is unavailable on this client") end
 host.start()
 local node = {channel_id="5"}
 local fn command(value) host.command.execute({text=value},node) end

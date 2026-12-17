@@ -59,14 +59,15 @@ local fn inline(line, literal, protect)
 		elseif part:sub(1, 2) == "](" then
 			if pending.link then pending.link.skip = false; pending.link = nil end
 			if line:sub(last+1, last+1) == ")" then item.last += 1 end
-		elseif part == "_" or part == "*" then
-			local before, after = line:sub(first-1, first-1), line:sub(last+1, last+1)
-			item.skip = true
-			if pending[part] and before:match("%S") and (part == "*" or not after:match("%w")) then
-				pending[part].skip = false
-				pending[part], item.skip = nil, false
-			elseif after:match("%S") and (part == "*" or not before:match("%w")) then
-				pending[part] = item
+		elseif part == "_" or part == "*" or part == "***" or part == "___" then
+			local delimiter = part:sub(1,1)
+			local before, after = first > 1 and line:sub(first-1, first-1) or "", line:sub(last+1, last+1)
+			item.skip = #part == 1
+			if pending[delimiter] and before:match("%S") and (delimiter == "*" or not after:match("%w")) then
+				pending[delimiter].skip = false
+				pending[delimiter], item.skip = nil, false
+			elseif after:match("%S") and (delimiter == "*" or not before:match("%w")) then
+				pending[delimiter] = item
 			end
 		end
 		matches[#matches+1] = item
@@ -108,15 +109,36 @@ fn text.prepare(input)
 	end
 	local prefix = OPEN:rep(width)
 	local body, plain, parts = {}, {}, {}
-	local hidden, inside = {}, false
+	local hidden, inside, has_spoiler, emphasis = {}, false, false, {}
 	local fn literal(fragment)
 		body[#body+1], plain[#plain+1] = fragment, fragment
 	end
-	local fn protect(fragment)
+	local fn token(fragment)
 		body[#body+1] = prefix .. #parts .. CLOSE
-		if fragment == "||" then inside = not inside
+		if fragment == "||" then inside, has_spoiler = not inside, true
 		elseif inside then hidden[#parts+1] = true end
 		plain[#plain+1], parts[#parts+1] = " ", fragment
+	end
+	local fn protect(fragment)
+		if fragment == "**" or fragment == "__" or fragment == "~~" then
+			emphasis[fragment] = not emphasis[fragment]
+		elseif #fragment > 2 and fragment:match("^[Hh][Tt][Tt][Pp][Ss]?://") then
+			local trimmed, punct = fragment:match("^(.-)([.,:;!?]+)$")
+			local base, closers = trimmed or fragment, {}
+			while #base > 2 and emphasis[base:sub(-2)] do
+				local suffix = base:sub(-2)
+				emphasis[suffix] = false
+				closers[#closers+1] = suffix
+				base = base:sub(1, -3)
+			end
+			if #closers > 0 then
+				token(base)
+				for i = #closers, 1, -1 do token(closers[i]) end
+				if punct then literal(punct) end
+				return
+			end
+		end
+		token(fragment)
 	end
 	local cursor, opened, block_start, has_fence = 1, nil, nil, false
 	while cursor <= #input do
@@ -149,7 +171,9 @@ fn text.prepare(input)
 	local fn restore(output)
 		local seen, count, result, at = {}, 0, {}, 1
 		local masked = false
-		if next(hidden) and output:find("||", 1, true) then error("integrity", 0) end
+		if has_spoiler and (output:find("||",1,true) or output:find("`",1,true) or output:find("~~~",1,true)) then
+			error("integrity", 0)
+		end
 		while true do
 			local first = output:find(OPEN, at, true)
 			local end_tag = output:find(CLOSE, at, true)

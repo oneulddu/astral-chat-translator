@@ -9,6 +9,7 @@ local incoming = {}
 local RETAINED, EDIT_MS, OVERLAY_BYTES = 512, 350, 8000
 local INSERT_BYTES <const> = 639
 local INSERT_NODES <const> = 32
+local MUTED <const> = "#B5BAC1"
 
 fn incoming.register(rt, panels)
 	local config = rt.config
@@ -89,7 +90,7 @@ fn incoming.register(rt, panels)
 				view.replace = config.replace_message_content and config.display != "dual" and #result.text <= OVERLAY_BYTES
 				if view.replace then
 					view.source = prepared.layout()
-					if view.source then view.translated = formatted.layout() end
+					view.translated = formatted.layout()
 					if config.show_original then view.original = prepared.display(0) end
 				end
 				views[result] = view
@@ -190,7 +191,7 @@ fn incoming.register(rt, panels)
 		if message then return remember(message, node.channel_id) end
 	end
 	local fn line(value, size, action)
-		return {type = "text", text = value, size = size, color = action and "#5865F2" or size <= 12 and "#949BA4" or "text",
+		return {type = "text", text = value, size = size, color = action and "#8EA1E1" or size <= 12 and MUTED or "text",
 			action = action, label = action and value or nil, bold = action != nil,
 			padding = action and {6,3,6,3} or nil}
 	end
@@ -241,7 +242,7 @@ fn incoming.register(rt, panels)
 		local compact = config.display == "compact"
 		if not compact and not config.simple_mode then
 			controls[1] = {type="image", icon="res://ic_mana_language", width=14, height=14,
-				color="#949BA4", margin={0,0,4,0}}
+				color=MUTED, margin={0,0,4,0}}
 			controls[2] = line(pair(row),12)
 		end
 		if not row.replaced or config.display == "toggle" or not compact and not config.simple_mode then
@@ -258,7 +259,8 @@ fn incoming.register(rt, panels)
 			return items[1]
 		end
 		if items[1].row then items[1].margin = {0,0,0,4} end
-		return {type = "view", padding = compact and 2 or 10, radius = 10, background = "surface", children = items}
+		return {type = "view", padding = compact and 2 or 10, radius = 10,
+			background = config.display == "dual" and 0x305865F2 or "surface", children = items}
 	end, fn(node, action)
 		rt.observe()
 		local row = rows:get(node.message_id)

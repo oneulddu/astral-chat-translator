@@ -45,14 +45,16 @@ end
 fn controls.new(rt, send)
 	local panels = {}
 	local config = rt.config
-	local fn display_name(scope, id)
+	local fn display_name(scope, id, include_id)
 		local record
 		if scope == "user" then record = astral.discord.user(id)
 		elseif scope == "guild" then record = astral.discord.guild(id) end
 		local key = scope == "channel" and (rt.guild(id) or "0") .. ":" .. id or id
 		record ??= astral.discord.stored(scope .. "s", key)
 		local name = record?.global_name or record?.username or record?.name
-		return name and name .. " · " .. id or id
+		if not name or name == "" then return id end
+		if include_id then return name .. " · " .. id end
+		return scope == "channel" and "#" .. name or name
 	end
 	local fn menu(title, options, info, input)
 		local epoch, sheet, closed, typed = rt.generation, nil, false, ""
@@ -74,7 +76,7 @@ fn controls.new(rt, send)
 					group = {}
 					items[#items+1] = ui.card(group)
 				else group[#group+1] = {type="divider"} end
-				group[#group+1] = ui.row(choice.title, choice.value, action, choice.selected)
+				group[#group+1] = ui.row(choice.title, choice.value, action, choice.selected, choice.stacked)
 			end
 		end
 		if #actions > 0 then
@@ -106,9 +108,11 @@ fn controls.new(rt, send)
 		local enabled = not prefs(scope,id)[key]
 		if write(scope,id,key,enabled) then astral.ui.toast(label(key), state(enabled)) end
 	end
+	local fn switch_button(key, enabled, run)
+		return button(label(key) .. " · " .. state(enabled), run, enabled and style.Primary or style.Secondary)
+	end
 	local fn toggle_option(scope, id, key)
-		return button(label(key == "incoming" and "receive" or "send"), || -> toggle(scope,id,key),
-			prefs(scope,id)[key] and style.Primary or style.Secondary)
+		return switch_button(key == "incoming" and "in_short" or "out_short", prefs(scope,id)[key], || -> toggle(scope,id,key))
 	end
 	local fn once(channel)
 		if not channel then return i18n.notify("no_channel") end
@@ -136,7 +140,7 @@ fn controls.new(rt, send)
 		table.sort(entries)
 		for i = page+1, math.min(#entries,page+PAGE_SIZE) do
 			local scope, id = entries[i]:match("^(%a+):(%d+)$")
-			local title = label("unignore") .. " · " .. label(scope) .. " · " .. display_name(scope,id)
+			local title = label("unignore") .. " · " .. label(scope) .. " · " .. display_name(scope,id,true)
 			options[#options+1] = option(title, || -> ignore(scope,id,false))
 		end
 		if #entries > page+PAGE_SIZE then options[#options+1] = option(label("next_page"), || -> ignore_list(page+PAGE_SIZE)) end
@@ -301,8 +305,10 @@ fn controls.new(rt, send)
 			local key = row[1]
 			local value = config[key]
 			local title = type(value) == "boolean" and state(value) or row[3] == "language" and language(value)
-				or key == "display" and label(value) or tostring(value)
-			options[#options+1] = option(label(key), || -> edit(row),title,settings.sections[key])
+				or type(row[3]) == "table" and settings.choice(value) or value == "" and label("unset") or tostring(value)
+			local entry = option(label(key), || -> edit(row),title,settings.sections[key])
+			entry.stacked = key == "endpoint" or key == "region"
+			options[#options+1] = entry
 		end
 		for i, key in ipairs(settings.buttons) do options[#options+1] = tool(key,i == 1 and "tools" or nil) end
 		menu(label("all_settings"), options)
@@ -315,7 +321,7 @@ fn controls.new(rt, send)
 		local options = scoped(channel and "channel" or nil,channel)
 		local context = channel and display_name("channel",channel) or label("general")
 		if channel then
-			options[#options+1] = button(label("next_send"), || -> once(channel),rt.once:has(channel) and style.Primary or style.Secondary)
+			options[#options+1] = switch_button("next_send",rt.once:has(channel), || -> once(channel))
 			options[#options+1] = korean(channel)
 			local guild = rt.guild(channel)
 			if guild then

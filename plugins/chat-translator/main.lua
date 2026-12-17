@@ -12,8 +12,15 @@ panels.register()
 incoming.register(rt, panels)
 
 -- v0.18 lint compiles raw source without ASTRAL_IOS; sign folds this into a compile-time branch.
-if astral.platform == "ios" then
+if astral.platform == "ios" and astral.keys?.register then
 	local label = require("lib.i18n").label
-	astral.keys.register({input = "t", modifiers = {"command","shift"}, title = label("incoming")}, || -> panels.shortcut(false))
-	astral.keys.register({input = "t", modifiers = {"command","option"}, title = label("once")}, || -> panels.shortcut(true))
+	local fn register(modifier, title, single)
+		local ok, reason = pcall(astral.keys.register, {input = "t", modifiers = {"command",modifier}, title = label(title)},
+			|| -> panels.shortcut(single))
+		if not ok and not tostring(reason):find("unavailable",1,true) then
+			error(reason,0)
+		end
+	end
+	register("shift","incoming",false)
+	register("option","once",true)
 end

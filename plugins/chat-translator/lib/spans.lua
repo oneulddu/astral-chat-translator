@@ -18,33 +18,52 @@ local fn runs_of(value, lengths, stop)
 	return runs
 end
 
+local BOLD, ITALIC, UNDERLINE, STRIKE = 1, 2, 4, 8
+local markers = {
+	["*"]=ITALIC, ["**"]=BOLD, ["***"]=BOLD | ITALIC,
+	["_"]=ITALIC, ["__"]=UNDERLINE, ["___"]=UNDERLINE | ITALIC, ["~~"]=STRIKE
+}
+
 -- Odd entries are prose, even entries are protected Discord syntax.
-local fn walk(runs, prose, native)
-	local style, hidden = "", false
+local fn walk(runs, prose, native, mask)
+	local style, hidden, link = 0, false, nil
 	for i, value in ipairs(runs) do
 		if i % 2 == 1 then
-			if value != "" and not prose(value, style, hidden) then return false end
+			if value != "" and not prose(value, style, hidden, link) then return false end
 		elseif value == "[" then
-			style = runs[i+2]
+			for j=i+2,#runs,2 do
+				if runs[j] == "[" then break end
+				if runs[j]:sub(1,2) == "](" then link = runs[j]; break end
+			end
 		elseif value:sub(1,2) == "](" then
-			style = ""
+			link = nil
 		elseif value == "||" then
 			hidden = not hidden
-		elseif value:match("^[*_~]+$") then
-			if style:sub(-#value) == value then style = style:sub(1,-#value-1)
-			else style = style .. value end
-		elseif not native(value, hidden) then return false end
+			if hidden and mask then mask() end
+		elseif markers[value] then
+			style = style ~ markers[value]
+		elseif not native(value, hidden, style) then return false end
 	end
 	return true
 end
 
-local fn project(source, translated, original)
+local fn style_key(style, link)
+	return link and link .. style or style
+end
+
+local fn align(source, original)
 	local styles, tokens, index = {}, {}, 1
-	local fn prose(value, style, hidden)
-		local span = original[index]
-		if not span or span.text != value or span.link and style:sub(1,2) != "](" then return false end
-		if not hidden then styles[style] = span end
-		index += 1
+	local fn prose(value, style, hidden, link)
+		local first, offset = original[index], 1
+		while offset <= #value do
+			local span = original[index]
+			if not span or not span.text or span.text == "" or span.link != first.link then return false end
+			if span.link and not link then return false end
+			if value:sub(offset,offset+#span.text-1) != span.text then return false end
+			offset += #span.text
+			index += 1
+		end
+		if not hidden then styles[style_key(style, link)] = first end
 		return true
 	end
 	local fn native(value, hidden)
@@ -59,32 +78,48 @@ local fn project(source, translated, original)
 		return true
 	end
 	if not walk(source, prose, native) or index != #original+1 then return end
+	return styles, tokens
+end
 
-	local result, masked = {}, false
-	local fn append(value, style, hidden)
-		if hidden then
-			if not masked then result[#result+1] = {text="▰▰▰"} end
-		else
-			local span = {}
-			local template = styles[style]
-			if template then for key, field in pairs(template) do span[key] = field end end
-			span.text = value
-			result[#result+1] = span
+local fn project(translated, original, styles, tokens)
+	local result = {}
+	local fn mask()
+		result[#result+1] = {text="▰▰▰"}
+	end
+	local fn styled(value, style, template)
+		local span = {}
+		if template then
+			for key, field in pairs(template) do span[key] = field end
 		end
-		masked = hidden
+		if style & BOLD != 0 then span.bold = true end
+		if style & UNDERLINE != 0 then span.underline = true end
+		if style & STRIKE != 0 then span.strike = true end
+		span.text = value
+		result[#result+1] = span
+	end
+	local fn append(value, style, hidden, link)
+		if not hidden then styled(value, style, styles and styles[style_key(style, link)]) end
 		return true
 	end
-	local fn reuse(value, hidden)
+	local fn reuse(value, hidden, style)
+		if not tokens then
+			local ticks = value:match("^`+")
+			if ticks and #ticks <= 2 then value = value:sub(#ticks+1,-#ticks-1) end
+			return append(value, style, hidden)
+		end
 		local ranges = tokens[value]
 		local range = ranges and ranges[ranges.next]
 		if not range then return false end
 		ranges.next += 1
-		if hidden or range.hidden then return append(value, "", true) end
-		masked = false
-		table.move(original, range[1], range[2], #result+1, result)
+		if hidden or range.hidden then return true end
+		if style == 0 then
+			table.move(original, range[1], range[2], #result+1, result)
+		else
+			for i=range[1],range[2] do styled(original[i].text, style, original[i]) end
+		end
 		return true
 	end
-	if walk(translated, append, reuse) and #result <= MAX_SPANS then return result end
+	if walk(translated, append, reuse, mask) then return result end
 end
 
 local fn plain(value)
@@ -96,18 +131,24 @@ end
 fn spans.render(row, original)
 	local view, collapsed = row.view, row.long and not row.expanded
 	local value = collapsed and view.short or view.full
-	if not view.source then return plain(value) end
-	for _, span in ipairs(original) do
-		if span.text and #span.text > SPAN_BYTES then return plain(value) end
+	if not view.translated then return plain(value) end
+	local translated = runs_of(row.result.text, view.translated, collapsed and view.stop)
+	local styles, tokens = align(runs_of(row.content, view.source), original)
+	if styles then
+		local rendered = project(translated, original, styles, tokens)
+		if rendered and #rendered <= MAX_SPANS then
+			local valid = true
+			for _, span in ipairs(rendered) do
+				if span.text and #span.text > SPAN_BYTES then valid = false; break end
+			end
+			if valid then return rendered end
+		end
 	end
-	local source = runs_of(row.content, view.source)
-	local translated = view.translated and runs_of(row.result.text, view.translated, collapsed and view.stop) or {value}
-	local rendered = project(source, translated, original)
-	if rendered then return rendered end
 	-- No raw-token offsets are exposed. Never attach an uncertain link to translated prose.
-	local extra = plain("\n" .. value)
-	if #original + #extra > MAX_SPANS then return plain(value) end
-	local result = table.move(original, 1, #original, 1, {})
-	return table.move(extra, 1, #extra, #result+1, result)
+	local result = project(translated)
+	if #result <= MAX_SPANS then return result end
+	local chunks = {}
+	for i, span in ipairs(result) do chunks[i] = span.text end
+	return plain(table.concat(chunks))
 end
 return spans

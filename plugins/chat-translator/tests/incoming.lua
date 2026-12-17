@@ -23,7 +23,7 @@ assert(host.displayed["2"].text == "안녕")
 local meta = card.build(node).children[1]
 assert(meta.row and meta.children[1].icon == "res://ic_mana_language")
 local footer = meta.children[2]
-assert(footer.text == "English → Korean" and footer.size == 12 and footer.color == 0xFF949BA4)
+assert(footer.text == "English → Korean" and footer.size == 12 and footer.color == 0xFFB5BAC1)
 assert(card.build(node).children[3].text == "hello")
 host.action("Copy translation",node)
 assert(host.copied == "안녕")
@@ -113,7 +113,8 @@ host.action("Show translation",node)
 assert(host.displayed["9"].text == "최신")
 host.action("Hide translation",node)
 assert(not host.displayed["9"] and #host.requests == before+1)
-host.action("Translator options…",node)
+host.action("Translator options",node)
+assert(host.sheet.spec.title == "Translator options")
 host.choose("Retranslate")
 host.google("수동")
 assert(host.displayed["9"].text == "수동")
@@ -195,14 +196,80 @@ assert(not host.transform(native,{message_id="13"}) and native[3].text == "hello
 host.action("Show translation",node)
 assert(host.transform(native,{message_id="13"})[5].bold)
 local unmatched = host.transform({{text="part one",link="0"}},{message_id="13"})
-assert(unmatched[1].text == "part one" and not unmatched[2].link and unmatched[2].text:find("안녕"))
+assert(unmatched[1].text == "<#2>" and unmatched[5].text == "안녕" and unmatched[5].bold)
+for _, span in ipairs(unmatched) do assert(not span.link) end
 for count=511,512 do
 	local input = {}
 	for i=1,count do input[i] = {text="x"} end
 	local output = host.transform(input,node)
-	assert(#input == count and #output <= 512 and output[#output].text:find("안녕"))
+	assert(#input == count and #output <= 512 and output[5].text == "안녕")
 	for _, span in ipairs(input) do assert(span.text == "x") end
 end
+host.gateway(dispatch.MessageCreate,message("37","Hello **world**! 😊"))
+host.google("안녕하세요 "..token(0).."world"..token(1).."! 😊")
+local split = {{text="Hello "},{text="world",bold=true},{text="! "},{text="😊"}}
+local greeting = host.transform(split,{message_id="37"})
+assert(#greeting == 3 and greeting[1].text == "안녕하세요 " and greeting[2].bold
+	and greeting[2].text == "world" and greeting[3].text == "! 😊")
+assert(split[1].text == "Hello " and split[3].text == "! ")
+host.gateway(dispatch.MessageCreate,message("38","**bold** *italic* ~~strike~~ __underline__"))
+host.google(token(0).."굵게"..token(1).." "..token(2).."기울임"..token(3).." "..token(4).."취소"..token(5).." "..token(6).."밑줄"..token(7))
+local styled = host.transform({{text="bold italic strike underline"}},{message_id="38"})
+assert(#styled == 7 and styled[1].bold and styled[1].text == "굵게" and styled[3].text == "기울임"
+	and styled[5].strike and styled[7].underline and styled[7].text == "밑줄")
+local italic = host.transform({{text="bold"},{text=" "},{text="italic",font="Italic",_raw="native",_raw_count=1},
+	{text=" "},{text="strike"},{text=" "},{text="underline"}},{message_id="38"})
+assert(italic[3].text == "기울임" and italic[3].font == "Italic" and italic[3]._raw == "native" and italic[3]._raw_count == 1)
+host.gateway(dispatch.MessageCreate,message("40","**before [site](https://example.com) after** normal"))
+host.google(token(0).."앞 "..token(1).."사이트"..token(2).." 뒤"..token(3).." 보통")
+local linked = host.transform({{text="before ",bold=true},{text="site",link="1",bold=true},
+	{text=" after",bold=true},{text=" normal"}},{message_id="40"})
+assert(linked[1].bold and linked[2].bold and linked[2].link == "1" and linked[3].bold
+	and linked[3].text == " 뒤" and not linked[3].link and not linked[4].bold and not linked[4].link)
+host.gateway(dispatch.MessageCreate,message("41","**bold *both*** ***combined*** __under ~~strike~~ end__ normal"))
+host.google(token(0).."굵게 "..token(1).."둘"..token(2).." "..token(3).."조합"..token(4).." "..token(5).."밑줄 "..token(6).."취소"..token(7).." 끝"..token(8).." 보통")
+local nested = host.transform({{text="merged"}},{message_id="41"})
+assert(nested[1].bold and nested[2].bold and not nested[3].bold and nested[4].bold and not nested[5].bold)
+assert(nested[6].underline and nested[7].underline and nested[7].strike and nested[8].underline
+	and not nested[8].strike and not nested[9].underline)
+host.gateway(dispatch.MessageCreate,message("42","Hello `code` **world**"))
+host.google("안녕 "..token(0).." "..token(1).."세계"..token(2))
+local code = host.transform({{text="merged",link="0"}},{message_id="42"})
+assert(#code == 4 and code[2].text == "code" and not code[2].link and code[4].bold and code[4].text == "세계")
+host.gateway(dispatch.MessageCreate,message("39","Hi 😊 <@1> **friend**"))
+host.google("안녕 😊 "..token(0).." "..token(1).."친구"..token(2))
+local mention = host.transform({{text="Hi "},{text="😊"},{text=" "},{text="@Alice",link="3"},{text=" "},{text="friend",bold=true}},{message_id="39"})
+assert(mention[1].text == "안녕 😊 " and mention[2].link == "3" and mention[4].bold and mention[4].text == "친구")
+node.message_id = "43"
+host.gateway(dispatch.MessageCreate,message("43","Look ||`secret`||"))
+host.google("봐 `"..token(0)..token(1)..token(2).."`")
+assert(not host.transform({{text="merged"}},node) and card.build(node).text == "Formatting was changed")
+node.message_id = "47"
+host.gateway(dispatch.MessageCreate,message("47","Look ||secret||"))
+host.google("봐 `"..token(0).."비밀"..token(1).."`")
+assert(not host.transform({{text="merged"}},node) and card.build(node).text == "Formatting was changed")
+local fn url_case(id, content, flag, intro, suffix)
+	local url = "https://example.com"
+	local tail = (suffix or "") .. " 보통"
+	local src_tail = (suffix or "") .. " normal"
+	host.gateway(dispatch.MessageCreate,message(id,content))
+	host.google(token(0)..(intro and "봐 " or "")..token(1)..token(2)..tail)
+	local url_spans = {{text=url,link="1"},{text=src_tail}}
+	if intro then table.insert(url_spans,1,{text="see "}) end
+	local at = intro and 2 or 1
+	for _, aligned in ipairs({true,false}) do
+		local result = host.transform(aligned and url_spans or {{text="merged",link="2"}},{message_id=id})
+		if intro then assert(result[1].text == "봐 " and result[1].bold) end
+		assert(#result == at+1 and result[at].text == url and result[at][flag])
+		assert(result[at].link == (aligned and "1" or nil))
+		assert(result[at+1].text == tail and not result[at+1][flag] and not result[at+1].link)
+	end
+	assert(not url_spans[at][flag])
+end
+url_case("44","**see https://example.com** normal","bold",true)
+url_case("48","**see https://example.com**. normal","bold",true,".")
+url_case("45","~~https://example.com~~ normal","strike")
+url_case("46","__https://example.com__ normal","underline")
 node.message_id = "33"
 host.gateway(dispatch.MessageCreate,message("33","Look ||`secret`<@9>||"))
 host.google("봐 "..token(1)..token(0)..token(3)..token(2))

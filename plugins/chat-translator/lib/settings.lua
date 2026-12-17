@@ -19,14 +19,19 @@ settings.rows = {
 	{"max_lines",20,0,200,1}, {"collapse_at",480,0,4000,10}, {"confidence",0,0,1,0.1},
 	{"concurrency",4,1,8,1}, {"max_entries",translations.max_entries,0,translations.max_entries,100}, {"ttl_days",30,0,365,1}
 }
+fn settings.choice(value)
+	if value == "auto" then return label("device") end
+	if value == "ko" then return "한국어" end
+	if value == "en" then return "English" end
+	return languages.services[value] or label(value)
+end
 fn settings.options(row)
 	if row[3] == "language" then
 		return languages.options(i18n.locale(), astral.settings.get("service","google"), row[1]:match("_from$") != nil)
 	end
 	local options = {}
-	local locale = { auto = astral.i18n.t("DEVICE"), ko = "한국어", en = "English" }
 	for i, value in ipairs(row[3]) do
-		options[i] = {value = value, title = languages.services[value] or locale[value] or label(value)}
+		options[i] = {value = value, title = settings.choice(value)}
 	end
 	return options
 end
