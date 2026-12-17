@@ -19,7 +19,7 @@ fn text.trim(value)
 	return value:match("^%s*(.-)%s*$")
 end
 
-fn text.byte_chunks(value, limit)
+fn text.byte_chunks(value, limit, oversized)
 	local chunks, first = {}, 1
 	while #value-first+1 > limit do
 		local boundary = utf8.offset(value, 0, first+limit)
@@ -27,8 +27,13 @@ fn text.byte_chunks(value, limit)
 		-- Include the first overflowing codepoint so the final grapheme is never cut short.
 		local window = value:sub(first,utf8.offset(value,2,boundary)-1)
 		local count = astral.text.length(window)
-		local chunk = count == 1 and value:sub(first,boundary-1) or astral.text.truncate(window,count-1,"")
-		chunks[#chunks+1] = chunk
+		local chunk
+		if count == 1 then
+			chunk = oversized and astral.text.truncate(value:sub(first),1,"") or value:sub(first,boundary-1)
+		else
+			chunk = astral.text.truncate(window,count-1,"")
+		end
+		chunks[#chunks+1] = count == 1 and oversized or chunk
 		first += #chunk
 	end
 	chunks[#chunks+1] = value:sub(first)

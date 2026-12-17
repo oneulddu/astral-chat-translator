@@ -9,12 +9,9 @@ host.inserts["search.entry"].build(node)
 local card = host.inserts["message.content:"]
 local fn card_text(size)
 	local chunks = {}
-	for _, item in ipairs(card.build(node).children) do
-		if item.type == "text" then
-			assert(#item.text <= 639 and utf8.len(item.text))
-			if item.size == size then chunks[#chunks+1] = item.text end
-		end
-	end
+	host.walk(card.build(node),fn(item)
+		if item.type == "text" and not item.action and item.size == size then chunks[#chunks+1] = item.text end
+	end)
 	return table.concat(chunks)
 end
 local fn message(id,content,author)
@@ -23,14 +20,16 @@ end
 host.gateway(dispatch.MessageCreate,message("2","hello"))
 host.google("안녕")
 assert(host.displayed["2"].text == "안녕")
-local footer = card.build(node).children[1]
+local meta = card.build(node).children[1]
+assert(meta.row and meta.children[1].icon == "res://ic_mana_language")
+local footer = meta.children[2]
 assert(footer.text == "English → Korean" and footer.size == 12 and footer.color == 0xFF949BA4)
 assert(card.build(node).children[3].text == "hello")
 host.action("Copy translation",node)
 assert(host.copied == "안녕")
 for _ = 1,3 do
 	host.action("Hide translation",node)
-	assert(not host.displayed["2"] and not card.build(node))
+	assert(not host.displayed["2"] and card.build(node).action == "flip")
 	host.action("Show translation",node)
 	assert(host.displayed["2"].text == "안녕")
 end
@@ -46,7 +45,7 @@ local mixed = "a"..("가"):rep(2667).."🦋"
 host.google(mixed)
 assert(not host.displayed["2"])
 assert(card_text(16) == "a"..("가"):rep(479).."…")
-local collapsed = card.build(node).children
+local collapsed = card.build(node).children[1].children
 assert(collapsed[#collapsed].text == "Expand")
 card.press(node,"expand")
 assert(card_text(16) == mixed)
@@ -56,12 +55,19 @@ astral.settings.set("display","dual")
 host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode({message("3","history")})})
 host.google("기록")
 node.message_id = "3"
-assert(not host.displayed["3"] and card.build(node).children[1].text == "기록")
+assert(not host.displayed["3"] and card_text(16) == "기록")
 node.message_id = "31"
 host.gateway(dispatch.MessageCreate,message("31","two languages"))
 host.google("a"..("가"):rep(510))
 card.press(node,"expand")
 assert(card_text(16) == "a"..("가"):rep(510))
+node.message_id = "36"
+host.gateway(dispatch.MessageCreate,message("36","oversized grapheme"))
+local cluster = "e"..("\u{301}"):rep(320)
+host.google(cluster.."end")
+assert(card_text(16) == "�end")
+host.action("Copy translation",node)
+assert(host.copied == cluster.."end")
 astral.settings.set("display","compact")
 host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={message("4","ahead")}})
 host.google("다음")
@@ -120,18 +126,16 @@ card.press(node,"expand")
 local collected = {}
 for page=1,3 do
 	local tree = card.build(node)
-	assert(tree.type == "view" and #tree.children+1 <= 32)
+	assert(tree.type == "view" and tree.background == "surface")
 	local actions, has_footer = {}, false
-	for _, child in ipairs(tree.children) do
-		assert(child.type == "text" and #child.text <= 639 and utf8.len(child.text))
-		if child.size == 16 then
+	host.walk(tree,fn(child)
+		if child.size == 16 and not child.action then
 			assert(child.text:gsub("👍🏽",""):gsub("👩‍💻",""):gsub("가","") == "")
 			collected[#collected+1] = child.text
 		elseif child.action then
-			assert(child.action != "" and #child.action < 32 and not child.action:find("[|:]"), "invalid host action: " .. child.action)
 			actions[child.action] = child.text
 		elseif child.text == "English → Korean" then has_footer = true end
-	end
+	end)
 	assert(has_footer and actions.expand == "Collapse" and actions.flip == "Hide translation")
 	if page > 1 then assert(actions["page-"..(page-1)]) end
 	if page < 3 then
@@ -143,9 +147,9 @@ end
 assert(table.concat(collected) == paged)
 card.press(node,"page-2")
 local back_actions = {}
-for _, child in ipairs(card.build(node).children) do
+host.walk(card.build(node),fn(child)
 	if child.action then back_actions[child.action] = child.text end
-end
+end)
 assert(back_actions["page-1"] and back_actions["page-3"])
 card.press(node,"expand")
 assert(card_text(16):sub(-3) == "…")
@@ -178,7 +182,14 @@ local rich = host.transform(native,{message_id="13"})
 assert(rich[1].text == "#chat" and rich[1].link == "4" and rich[3].text == "@Alice" and rich[3].bg == 123)
 assert(rich[5].text == "안녕" and rich[5].bold and rich[7]._raw == "image" and rich[7]._raw_count == 1)
 assert(rich[9].text == "사이트" and rich[9].link == "8" and rich[9].underline and rich[11].text == "@admin")
-assert(card.build(node).text == "English → Korean")
+local bar = card.build(node)
+assert(bar.row and bar.children[2].text == "English → Korean")
+assert(bar.children[3].text == "Original" and bar.children[3].action == "flip")
+card.press(node,bar.children[3].action)
+local restore = card.build(node)
+assert(not host.transform(native,node) and restore.text == "Show translation")
+card.press(node,restore.action)
+assert(host.transform(native,node)[5].text == "안녕")
 host.action("Hide translation",node)
 assert(not host.transform(native,{message_id="13"}) and native[3].text == "hello")
 host.action("Show translation",node)
@@ -219,5 +230,8 @@ astral.settings.set("simple_mode",true)
 node.message_id = "14"
 host.gateway(dispatch.MessageCreate,message("14","hello again"))
 host.google("다시 안녕")
+assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
+host.action("Hide translation",node)
+card.press(node,card.build(node).action)
 assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
 print("incoming ok")

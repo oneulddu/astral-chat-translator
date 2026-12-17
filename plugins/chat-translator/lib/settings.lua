@@ -4,6 +4,7 @@ local translations = require("lib.cache")
 local i18n = require("lib.i18n")
 local label = i18n.label
 local settings = {}
+settings.sections = {locale="general",incoming="receive",outgoing="send",replace_message_content="appearance",skip_code="advanced"}
 settings.fields = {"in_from", "in_to", "out_from", "out_to"}
 settings.buttons = {"status", "deep_key", "azure_key", "usage", "connection", "ignore_list", "cache", "export"}
 settings.rows = {
@@ -50,10 +51,11 @@ fn settings.register(open, changed)
 		astral.settings.notice("privacy", section, { subtitle = astral.i18n.t("PRIVACY") })
 		for _, row in ipairs(settings.rows) do
 			local key, default, kind = row[1], row[2], row[3]
-			if key == "simple_mode" then section = label("advanced") end
+			if settings.sections[key] then section = label(settings.sections[key]) end
 			local title = label(key)
 			if type(default) == "boolean" then
-				astral.settings.switch(key, title, default, { section = section })
+				astral.settings.switch(key, title, default, { section = section,
+					subtitle = key == "preview" and astral.i18n.t("PREVIEW_HINT") or nil })
 			elseif type(default) == "number" then
 				astral.settings.number(key, title, { section = section, default = default, min = row[3], max = row[4], step = row[5] })
 			elseif kind then
@@ -72,7 +74,8 @@ fn settings.register(open, changed)
 			end
 		end
 		for _, key in ipairs(settings.buttons) do
-			astral.settings.button(key, label(key), || -> open(key))
+			astral.settings.button(key, label(key), || -> open(key), {section = label("tools"),
+				subtitle = key == "status" and astral.i18n.t("STATUS_HINT") or nil})
 		end
 		updating = false
 	end

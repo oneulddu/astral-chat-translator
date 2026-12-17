@@ -204,6 +204,35 @@ host.displayed = setmetatable({}, {__index=fn(_, id)
 	local spans = host.transform({}, {message_id=id})
 	return spans and spans[1]
 end})
+local fn valid_action(action)
+	if action != nil then
+		assert(type(action) == "string" and #action > 0 and #action < 32 and not action:find("[|:]"),"invalid insert action")
+	end
+end
+local fn count_tree(node)
+	valid_action(node.action)
+	valid_action(node.long_action)
+	if node.type == "text" then assert(#node.text <= 639 and utf8.len(node.text)) end
+	local count = 1
+	for _, child in ipairs(node.children or {}) do count += count_tree(child) end
+	return count
+end
+fn host.walk(tree,visit)
+	visit(tree)
+	for _, child in ipairs(tree.children or {}) do host.walk(child,visit) end
+end
+local fn find_option(items,title)
+	for _, item in ipairs(items or {}) do
+		if item.action and (item.label or item.text) == title then return item end
+		local found = find_option(item.items or item.buttons,title)
+		if found then return found end
+	end
+end
+fn host.option(title)
+	local spec = host.sheet.spec
+	return find_option(spec.header,title) or find_option(spec.items,title) or find_option(spec.footer,title)
+		or error("No option: " .. title)
+end
 astral.ui = {
 	text_transform = fn(callback) host.transform = callback end,
 	refresh = fn() end,
@@ -215,7 +244,13 @@ astral.ui = {
 	end,
 	menu_action = fn(_title,callback,options) host.menu = {run = callback, when = options.when} end,
 	register_composer_button = fn() end, composer_in_pill = || -> false,
-	insert = fn(id,path,build,press) host.inserts[id] = {build = build, press = press, path = path} end,
+	insert = fn(id,path,build,press)
+		host.inserts[id] = {build = fn(node)
+			local tree = build(node)
+			if tree then assert(count_tree(tree) <= 32, "insert node limit") end
+			return tree
+		end, press = press, path = path}
+	end,
 	sheet = fn(spec,callback)
 		host.sheet = {spec = spec, press = callback}
 		return host.sheet
@@ -231,10 +266,9 @@ fn host.action(title,node)
 	error("No message action: " .. title)
 end
 fn host.choose(title)
-	for _, item in ipairs(host.sheet.spec.items) do
-		if item.text == title then return host.sheet.press(item.action) end
-	end
-	error("No option: " .. title)
+	local item = host.option(title)
+	assert(not item.disabled)
+	return host.sheet.press(item.action)
 end
 dofile(arg[2])
 fn host.start()

@@ -3,6 +3,8 @@ local text = require("lib.text")
 local queue = require("lib.queue")
 local i18n = require("lib.i18n")
 local label = i18n.label
+local ui = require("lib.sheet")
+local languages = require("lib.languages")
 local outgoing = {}
 local MESSAGES_PATH <const> = "^/api/v%d+/channels/%d+/messages$"
 local REPLAY_MS, REPLAY_COUNT = 600000, 256
@@ -103,12 +105,25 @@ fn outgoing.register(rt)
 			if result and item.id and not rt.config.preview then return send(item, result.text) end
 			local primary = result and "send_translation" or "retry"
 			local copy = result and "copy_translation" or "copy_original"
-			local items = { { type = "text", text = result and result.text or i18n.reason(reason) } }
-			for _, key in ipairs({primary, "send_original", copy, "cancel"}) do
-				items[#items+1] = {type = "buttons", buttons = {{label = label(key), action = key}}}
-			end
+			local locale = i18n.locale()
+			local pair = languages.name(prefs.out_from, locale) .. " → " .. languages.name(prefs.out_to, locale)
+			local items = {
+				ui.card({
+					{type="text", text=pair, size=13, bold=true, color=result and "link" or "danger"},
+					{type="text", text=result and result.text or i18n.reason(reason), size=16, color=result and "primary" or "danger"}
+				}, result != nil),
+				ui.card({
+					{type="text", text=label("original"), size=13, bold=true, color="muted"},
+					{type="text", text=item.content, color="muted"}
+				})
+			}
+			local footer = {
+				ui.buttons({ui.button(label(primary), primary, astral.ButtonStyle.Primary)}),
+				ui.buttons({ui.button(label("send_original"), "send_original")}),
+				ui.buttons({ui.button(label(copy), copy), ui.button(label("cancel"), "cancel")})
+			}
 			local handled = false
-			item.sheet = astral.ui.sheet({title = label(result and "preview" or "failed"), items = items}, fn(action)
+			item.sheet = astral.ui.sheet({title = label(result and "preview" or "failed"), items = items, footer = footer}, fn(action)
 				if handled or item.done or not rt.observe() then return end
 				handled = true
 				local sheet = item.sheet

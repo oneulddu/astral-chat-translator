@@ -1,3 +1,5 @@
 PRIVACY = "Text is sent to your selected translation provider. Automatic translation is off by default."
 COMMAND = "Translation status, options or a preview of a message to send"
 DEVICE = "Use device language"
+PREVIEW_HINT = "Review both versions before choosing which to send."
+STATUS_HINT = "Change languages and translation for the current channel."

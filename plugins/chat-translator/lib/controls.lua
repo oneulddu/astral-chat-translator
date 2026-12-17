@@ -4,6 +4,8 @@ local providers = require("lib.providers")
 local settings = require("lib.settings")
 local text = require("lib.text")
 local label = i18n.label
+local ui = require("lib.sheet")
+local style = astral.ButtonStyle
 local controls = {}
 local ICON <const> = "res://ic_mana_language"
 local GREEN, GOLD = "#23A559", "#F0B232"
@@ -15,8 +17,11 @@ end
 local fn language(code)
 	return languages.name(code, i18n.locale())
 end
-local fn option(title, run)
-	return { title = title, run = run }
+local fn option(title, run, value, section)
+	return { title = title, run = run, value = value, section = section }
+end
+local fn button(title, run, kind)
+	return { title = title, run = run, style = kind }
 end
 local fn summary(data)
 	local fn quota(count, limit)
@@ -51,14 +56,32 @@ fn controls.new(rt, send)
 	end
 	local fn menu(title, options, info, input)
 		local epoch, sheet, closed, typed = rt.generation, nil, false, ""
-		local items = {}
-		if info then items[#items+1] = {type = "text", text = info, color = astral.SheetColor.Muted} end
-		if input then items[#items+1] = {type = "input", key = "value", text = input, action = "1", change_action = "edit"} end
+		local items, header, footer, actions = {}, {}, {}, {}
+		local group, subtitle
+		if type(info) == "table" then items[1] = info
+		elseif input then subtitle = info
+		elseif info then items[1] = ui.card({{type="text", text=info}}) end
+		if input then header[1] = {type = "input", key = "value", text = input, action = "1", change_action = "edit"} end
 		for i, choice in ipairs(options) do
-			items[#items+1] = {type = "text", text = choice.title, label = choice.title, action = tostring(i),
-				padding = 12, bold = true, size = 15}
+			local action = tostring(i)
+			if choice.style then
+				local entry = ui.button(choice.title,action,choice.style)
+				if choice.style == style.Danger then footer[#footer+1] = ui.buttons({entry})
+				else actions[#actions+1] = entry end
+			else
+				if not group or choice.section then
+					if choice.section then items[#items+1] = {type="heading", text=label(choice.section), size=14} end
+					group = {}
+					items[#items+1] = ui.card(group)
+				else group[#group+1] = {type="divider"} end
+				group[#group+1] = ui.row(choice.title, choice.value, action, choice.selected)
+			end
 		end
-		sheet = astral.ui.sheet({ title = title, items = items, expanded = #items > 8 }, fn(action, value)
+		if #actions > 0 then
+			if input then header[#header+1] = ui.buttons(actions)
+			else table.insert(items, info and 2 or 1, ui.buttons(actions)) end
+		end
+		sheet = astral.ui.sheet({ title = title, subtitle=subtitle, items = items, header=header, footer=footer, expanded = #options > 8 }, fn(action, value)
 			if closed then return end
 			if action == "edit" then typed = value; return end
 			closed = true
@@ -84,7 +107,8 @@ fn controls.new(rt, send)
 		if write(scope,id,key,enabled) then astral.ui.toast(label(key), state(enabled)) end
 	end
 	local fn toggle_option(scope, id, key)
-		return option(label(key) .. " · " .. state(prefs(scope,id)[key]), || -> toggle(scope,id,key))
+		return button(label(key == "incoming" and "receive" or "send"), || -> toggle(scope,id,key),
+			prefs(scope,id)[key] and style.Primary or style.Secondary)
 	end
 	local fn once(channel)
 		if not channel then return i18n.notify("no_channel") end
@@ -103,10 +127,10 @@ fn controls.new(rt, send)
 		return option(label(enabled and "ignore" or "unignore") .. " · " .. label(scope), || -> ignore(scope,id,enabled))
 	end
 	local fn ignore_list(page)
-		local options = {option(label("ignore"), fn(value)
+		local options = {button(label("ignore"), fn(value)
 			local scope, id = value:lower():match("^%s*(%a+)%s+(%d+)%s*$")
 			ignore(scope,id,true)
-		end)}
+		end,style.Primary)}
 		local entries = {}
 		for key, rule in pairs(rt.overrides) do if rule.ignored then entries[#entries+1] = key end end
 		table.sort(entries)
@@ -116,37 +140,49 @@ fn controls.new(rt, send)
 			options[#options+1] = option(title, || -> ignore(scope,id,false))
 		end
 		if #entries > page+PAGE_SIZE then options[#options+1] = option(label("next_page"), || -> ignore_list(page+PAGE_SIZE)) end
-		if #entries > 0 then options[#options+1] = option(label("clear"), rt.clear_ignores) end
+		if #entries > 0 then options[#options+1] = button(label("clear_all"), rt.clear_ignores,style.Danger) end
 		menu(label("ignore_list"), options, label("ignore_help"), "")
 	end
 	local fn picker(scope, id, field)
 		local epoch, sheet, query, page = rt.generation, nil, "", 0
 		local choices = languages.options(i18n.locale(), config.service, field:match("_from$") != nil)
+		local current = prefs(scope,id)[field]
 		local fn render()
-			local items = {
+			local shortcuts = {ui.button(label("default"), "reset")}
+			if field == "in_to" then
+				local code = languages.language_option_code("ko",config.service)
+				shortcuts[2] = ui.button(language(code),code)
+			end
+			local header = {
 				{type = "input", key = field, text = query, change_action = "search", action = "search", label = label("search")},
-				{type = "text", text = label("reset"), action = "reset", padding = 10}
+				ui.buttons(shortcuts)
 			}
+			local items, paging = {}, {}
+			if page > 0 then paging[1] = ui.button(label("previous"),"previous") end
 			local found = 0
 			for _, entry in ipairs(choices) do
 				local names = entry.title .. " " .. entry.value .. " " .. languages.name(entry.value,"en") .. " " .. languages.name(entry.value,"ko")
 				if names:lower():find(query:lower(),1,true) then
 					found += 1
 					if found > page+PAGE_SIZE then
-						items[#items+1] = {type = "text", text = label("next_page"), padding = 12, action = "next"}
+						paging[#paging+1] = ui.button(label("next_page"),"next")
 						break
 					elseif found > page then
-						items[#items+1] = {type = "text", text = entry.title .. " · " .. entry.value, padding = 10, action = entry.value}
+						local selected = entry.value == current
+						items[#items+1] = ui.row(entry.title, (selected and "✓  " or "") .. entry.value, entry.value, selected)
 					end
 				end
 			end
-			return {title = label(field) .. " · " .. label("search"), expanded = true, items = items}
+			if found == 0 then items[1] = {type="text",text=label("empty"), color="muted"} end
+			return {title = label(field) .. " · " .. label("search"), expanded = true, items = items, header=header,
+				footer=#paging > 0 and {ui.buttons(paging)} or nil}
 		end
 		sheet = astral.ui.sheet(render(), fn(action,value)
 			if action == "closed" then return end
 			if not rt.observe() or rt.generation != epoch then sheet:close(); return end
 			if action == "search" then query, page = value, 0; sheet:update(render()); return end
 			if action == "next" then page += PAGE_SIZE; sheet:update(render()); return end
+			if action == "previous" then page -= PAGE_SIZE; sheet:update(render()); return end
 			sheet:close()
 			if action == "reset" then
 				action = nil
@@ -165,14 +201,14 @@ fn controls.new(rt, send)
 	local fn choose_languages(scope,id)
 		local options, values = {}, prefs(scope,id)
 		for _, key in ipairs(settings.fields) do
-			options[#options+1] = option(label(key) .. " · " .. language(values[key]), || -> picker(scope,id,key))
+			options[#options+1] = option(label(key), || -> picker(scope,id,key), language(values[key]))
 		end
 		if scope == "channel" then options[#options+1] = korean(id) end
 		menu(label("languages"),options)
 	end
 	local fn scoped(scope,id)
 		local options = {toggle_option(scope,id,"incoming"), toggle_option(scope,id,"outgoing"),
-			option(label("languages"), || -> choose_languages(scope,id))}
+			option(label("languages"), || -> choose_languages(scope,id),nil,scope or "general")}
 		if scope then
 			options[#options+1] = ignore_option(scope,id)
 			options[#options+1] = option(label("reset"), || -> rt.set(scope,id))
@@ -181,7 +217,7 @@ fn controls.new(rt, send)
 	end
 	fn panels.message(row, retranslate, expand)
 		local channel = row.channel
-		local options = {option(label("retranslate"), retranslate), toggle_option("channel", channel, "incoming"),
+		local options = {button(label("retranslate"), retranslate,style.Primary), toggle_option("channel", channel, "incoming"),
 			option(label("languages"), || -> choose_languages("channel",channel)), korean(channel), ignore_option("channel",channel)}
 		if row.long then options[#options+1] = option(label(row.expanded and "collapse" or "expand"), expand) end
 		if row.author then options[#options+1] = ignore_option("user",row.author.id) end
@@ -196,14 +232,15 @@ fn controls.new(rt, send)
 	end
 	local fn manage_cache()
 		local options, channel = {}, rt.active
+		local target = languages.google_code(rt.preferences(channel).in_to)
 		for _, scope in ipairs({"channel","language","expired","account","all"}) do
 			local title = label(scope == "language" and "target" or scope)
-			local target = languages.google_code(rt.preferences(channel).in_to)
-			if scope == "language" then title = title .. " · " .. language(target) end
-			options[#options+1] = option(title, fn()
+			local fn clear()
 				if scope == "channel" and not channel then return i18n.notify("no_channel") end
 				if rt.cache.clear(scope,scope == "language" and target or channel) then rt.configure(false); i18n.notify("cleared") end
-			end)
+			end
+			options[#options+1] = scope == "all" and button(label("clear_all") .. " · " .. title,clear,style.Danger)
+				or option(title, clear,scope == "language" and language(target) or nil)
 		end
 		menu(label("cache"), options, stats())
 	end
@@ -215,8 +252,8 @@ fn controls.new(rt, send)
 			else ok, saved = pcall(astral.secrets.delete,key) end
 			if ok and saved then rt.configure(false) else i18n.notify("storage_error") end
 		end
-		menu(label(key), {option(label("save"),change), option(label("clear"), || -> change(nil)),
-			option(label("cancel"),fn() end)},label("key_hint"),"")
+		menu(label(key), {button(label("save"),change,style.Primary), button(label("delete_key"), || -> change(nil),style.Danger),
+			button(label("cancel"),fn() end,style.Secondary)},label("key_hint"),"")
 	end
 	local fn check(key)
 		local provider = settings.provider()
@@ -228,7 +265,7 @@ fn controls.new(rt, send)
 			if reason == "cancelled" then return end
 			if reason then return i18n.notify(reason) end
 			if key == "connection" then return i18n.notify("success") end
-			menu(label("usage"), {option(label("copy"), || -> i18n.copy(result))},result)
+			menu(label("usage"), {button(label("copy"), || -> i18n.copy(result),style.Secondary)},result)
 		end)
 	end
 	local fn edit(row)
@@ -238,7 +275,10 @@ fn controls.new(rt, send)
 		local options = {}
 		if type(kind) == "table" then
 			for _, choice in ipairs(settings.options(row)) do
-				options[#options+1] = option(choice.title, || -> astral.settings.set(key, choice.value))
+				local selected = config[key] == choice.value
+				local entry = option(choice.title, || -> astral.settings.set(key, choice.value), selected and "✓" or nil)
+				entry.selected = selected
+				options[#options+1] = entry
 			end
 			return menu(label(key), options)
 		end
@@ -252,8 +292,8 @@ fn controls.new(rt, send)
 		options[2] = option(label("reset"), || -> astral.settings.set(key, default))
 		menu(label(key),options,tostring(config[key]),"")
 	end
-	local fn tool(key)
-		return option(label(key), || -> panels.open(key))
+	local fn tool(key,section)
+		return option(label(key), || -> panels.open(key),nil,section)
 	end
 	local fn all_settings()
 		local options = {}
@@ -262,9 +302,9 @@ fn controls.new(rt, send)
 			local value = config[key]
 			local title = type(value) == "boolean" and state(value) or row[3] == "language" and language(value)
 				or key == "display" and label(value) or tostring(value)
-			options[#options+1] = option(label(key) .. " · " .. title, || -> edit(row))
+			options[#options+1] = option(label(key), || -> edit(row),title,settings.sections[key])
 		end
-		for _, key in ipairs(settings.buttons) do options[#options+1] = tool(key) end
+		for i, key in ipairs(settings.buttons) do options[#options+1] = tool(key,i == 1 and "tools" or nil) end
 		menu(label("all_settings"), options)
 	end
 	local fn server(id)
@@ -273,17 +313,30 @@ fn controls.new(rt, send)
 	local fn quick(channel)
 		local values = rt.preferences(channel)
 		local options = scoped(channel and "channel" or nil,channel)
+		local context = channel and display_name("channel",channel) or label("general")
 		if channel then
-			options[#options+1] = option(label("once") .. " · " .. state(rt.once:has(channel)), || -> once(channel))
+			options[#options+1] = button(label("next_send"), || -> once(channel),rt.once:has(channel) and style.Primary or style.Secondary)
 			options[#options+1] = korean(channel)
 			local guild = rt.guild(channel)
-			if guild then options[#options+1] = option(label("guild"), || -> server(guild)) end
+			if guild then
+				local name = display_name("guild",guild)
+				context = context .. "\n" .. name
+				options[#options+1] = option(label("guild"), || -> server(guild), name, "guild")
+			end
 		end
-		for _, key in ipairs({"all_settings","connection","cache","ignore_list","usage"}) do options[#options+1] = tool(key) end
-		local info = {languages.services[config.service], channel and display_name("channel",channel) or label("general"),
-			label("incoming") .. ": " .. language(values.in_from) .. " → " .. language(values.in_to),
-			label("outgoing") .. ": " .. language(values.out_from) .. " → " .. language(values.out_to), stats()}
-		menu(label("status"),options,table.concat(info,"\n"))
+		for i, key in ipairs({"all_settings","connection","cache","ignore_list","usage"}) do
+			options[#options+1] = tool(key,i == 1 and "tools" or nil)
+		end
+		local info = ui.card({
+			{type="row",spacing=6,items={{type="icon",name="info",size=16,color="link"},
+				{type="text",bold=true,text=languages.services[config.service]}}},
+			{type="text",text=context,color="muted",size=13},
+			{type="divider"},
+			ui.row(label("receive"), language(values.in_from) .. " → " .. language(values.in_to)),
+			ui.row(label("send"), language(values.out_from) .. " → " .. language(values.out_to)),
+			{type="text",text=stats(),color="muted",size=12}
+		},true)
+		menu(label("status"),options,info)
 	end
 	fn panels.open(key)
 		rt.observe()
@@ -322,14 +375,14 @@ fn controls.new(rt, send)
 			local channel = rt.track(node)
 			if channel then toggle("channel",channel,"incoming") end
 		end)
-		local button = { label = label("status"), icon = ICON }
-		button.visible = fn(node)
+		local composer = { label = label("status"), icon = ICON }
+		composer.visible = fn(node)
 			local channel = rt.track(node)
-			button.color = channel and rt.once:has(channel) and GOLD or rt.preferences(channel).outgoing and GREEN or "text"
-			button.label = label("status")
+			composer.color = channel and rt.once:has(channel) and GOLD or rt.preferences(channel).outgoing and GREEN or "text"
+			composer.label = label("status")
 			return true
 		end
-		astral.ui.composer_button("quick", button, |node| -> quick(rt.track(node)))
+		astral.ui.composer_button("quick", composer, |node| -> quick(rt.track(node)))
 		astral.ui.menu_action(label("menu"), fn(node)
 			rt.observe()
 			if node.channel_id then quick(rt.track(node)) elseif node.guild_id then server(node.guild_id) end
