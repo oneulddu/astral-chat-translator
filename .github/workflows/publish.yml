@@ -57,9 +57,17 @@ jobs:
           cp -R "$plugin"/{manifest.toml,main.lua,lib,i18n} "_site/$plugin/"
           touch _site/.nojekyll
       - name: Sign and verify outputs
+        env:
+          SIGNING_KEY: ${{ secrets.ASTRAL_REPO_SIGNING_KEY }}
         run: |
-          astral-dev sign --keyless _site
+          : "${SIGNING_KEY:?ASTRAL_REPO_SIGNING_KEY is missing or empty}"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/repo-signing.pem"' EXIT
+          printf '%s' "$SIGNING_KEY" > "$RUNNER_TEMP/repo-signing.pem"
+          unset SIGNING_KEY
+          "$RUNNER_TEMP/astral-dev" sign --key "$RUNNER_TEMP/repo-signing.pem" _site
           test -s _site/index.toml.sig
+          test "$(wc -c < _site/index.toml.sig)" -le 512
           test -s _site/plugins/chat-translator/signature
           test -s _site/plugins/chat-translator/main.ios.luac
           test -s _site/plugins/chat-translator/main.android.luac
