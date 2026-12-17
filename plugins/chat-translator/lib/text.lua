@@ -3,6 +3,7 @@ local text = {}
 local OPEN, CLOSE = "\u{E000}", "\u{E001}"
 local token_run = regex.new("/" .. OPEN .. "+(?:[0-9]+" .. CLOSE .. ")?/u")
 local letters = regex.new([[/\p{L}/u]])
+local nonletters = regex.new([[/\P{L}+/gu]])
 local markup = regex.new([=[/\\[\\`*_~|\[\]()<>#]|`+|<https?:\/\/[^\s>]+>|(?:\]\()?https?:\/\/[^\s<>()`|]+(?:\([^\s<>()`|]*\)[^\s<>()`|]*)*|<a?:[\w~]+:\d+>|<@[!&]?\d+>|<#\d+>|<\/[^:>\r\n]+:\d+>|<t:-?\d+(?::[tTdDfFR])?>|@(?:everyone|here)\b|\[|\*+|_+|~~|\|\||[]+/iu]=])
 local heading = regex.new([=[/^\s*(?:>{1,3}|#{1,3}|-#)[ \t]+/]=])
 local marker = regex.new([=[/(?:^|\n)\s*(?:-#\s*)?(?:\*?\((?:translated|번역됨)\)\*?|translated from\s+[^\n]+|translated by chattranslator|번역됨)\s*$|`\([^`\n]+\s→\s[^`\n]+\)`\s*$/iu]=])
@@ -141,6 +142,7 @@ fn text.prepare(input)
 		return table.concat(result)
 	end
 	local fn display(limit)
+		if limit == 0 and not input:find("||", 1, true) then return input, false end
 		local visible_parts, hidden, part_index, length = {}, false, 0, 0
 		for i, fragment in ipairs(body) do
 			local protected = fragment:sub(1,#prefix) == prefix
@@ -169,49 +171,51 @@ end
 
 -- Bing counts UTF-16 units, not bytes or graphemes.
 local fn units(value)
-	local count = 0
-	for _, point in utf8.codes(value) do count += point >= 0x10000 and 2 or 1 end
-	return count
+	local _, supplementary = value:gsub("[\240-\244]", "")
+	return utf8.len(value) + supplementary
 end
 fn text.message_chunks(value, limit, measure)
 	measure ??= units
-	local chunks, current = {}, {}
-	local total, boundary, before = 0, 0, 0
-	local fn add(unit)
-		local size = measure(unit)
-		if size > limit then error("too_long", 0) end
-		if total + size > limit then
-			if boundary == 0 or total - before + size > limit then boundary, before = #current, total end
-			chunks[#chunks+1] = table.concat(current, "", 1, boundary)
-			current = table.move(current, boundary+1, #current, 1, {})
-			total, boundary, before = total - before, 0, 0
-		end
-		current[#current+1] = unit
-		total += size
-		if unit:match("^%s") then boundary, before = #current, total end
-	end
+	if value == "" then return {} end
+	if measure(value) <= limit then return {value} end
+	local chunks, pieces = {}, {}
 	local at = 1
 	while at <= #value do
 		local first, last = token_run:search(value, at)
-		for _, unit in ipairs(astral.text.graphemes(value:sub(at, first and first-1 or #value))) do add(unit) end
+		if first != at then
+			local segment = astral.text.graphemes(value:sub(at, first and first-1 or #value))
+			table.move(segment, 1, #segment, #pieces+1, pieces)
+		end
 		if not first then break end
-		add(value:sub(first, last))
+		pieces[#pieces+1] = value:sub(first, last)
 		at = last + 1
 	end
-	if #current > 0 then chunks[#chunks+1] = table.concat(current) end
+	at = 1
+	while at <= #pieces do
+		local low, high = at-1, math.min(#pieces, at+limit-1)
+		while low < high do
+			local mid = (low+high+1)//2
+			if measure(table.concat(pieces,"",at,mid)) <= limit then low = mid else high = mid-1 end
+		end
+		if low < at then error("too_long", 0) end
+		if low < #pieces then
+			for i = low, at, -1 do
+				if pieces[i]:match("^%s") then
+					if measure(table.concat(pieces,"",i+1,low+1)) <= limit then low = i end
+					break
+				end
+			end
+		end
+		chunks[#chunks+1] = table.concat(pieces,"",at,low)
+		at = low+1
+	end
 	return chunks
 end
 
 local fn same_script(plain, target)
 	local code = languages.google_code(target)
 	if not scripts[code] then return false end
-	local chars, pos = {}, 1
-	while true do
-		local a,b = letters:search(plain, pos)
-		if not a then break end
-		chars[#chars+1], pos = plain:sub(a,b), b+1
-	end
-	local word = table.concat(chars)
+	local word = nonletters:replace(plain, "")
 	return scripts[code]:search(word) and (code != "ja" or kana:search(word))
 end
 

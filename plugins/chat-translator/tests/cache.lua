@@ -85,6 +85,28 @@ store.configure("222",3,30)
 store.configure("111",3,30)
 assert(store.stats().entries == 1 and store.get(third).text == "안녕")
 store.clear("account")
+local fn record(key, created)
+	return astral.json.encode({key=key,channel="1",language="ko",created=created,
+		result={text=key,detected="en",service="google"}})
+end
+local a, b = record("A",host.now), record("B",host.now)
+local expired = record("A",host.now-86400000)
+local fn check_prefix(lines, key, corrupt)
+	local file = "ct-cache-555.json"
+	host.files[file] = "[\n" .. table.concat(lines,",\n") .. "\n]"
+	local errors = 0
+	local loaded = cache.new(fn() errors += 1 end)
+	loaded.configure("555",1,1)
+	assert(errors == (corrupt and 1 or 0), "cache corruption notification")
+	assert(loaded.stats().entries == 1, "valid cache prefix lost")
+	assert(loaded.flush() and host.files[file] == "[\n" .. record(key,host.now) .. "\n]", "wrong persisted cache prefix")
+	assert(loaded.get({key=key}).text == key)
+	loaded.flush()
+end
+check_prefix({a,"{"},"A",true)
+check_prefix({a,record("B",host.now-86400000)},"A",false)
+check_prefix({expired,b,a},"B",true)
+check_prefix({a,b,a},"B",true)
 store.configure("111",5000,30)
 local keyless = {service="google"}
 local peak_kib = 0

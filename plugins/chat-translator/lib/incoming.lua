@@ -10,6 +10,8 @@ local RETAINED, EDIT_MS, OVERLAY_BYTES = 512, 350, 8000
 fn incoming.register(rt, panels)
 	local config = rt.config
 	local rows, deleted = astral.cache.lru(RETAINED), astral.cache.lru(RETAINED)
+	-- Coalesced requests deliver the same result object to every matching row.
+	local views = setmetatable({}, {__mode = "k"})
 	local order = {}
 	local fn restore(row)
 		if row.replaced then
@@ -86,10 +88,14 @@ fn incoming.register(rt, panels)
 			if not manual and result then reason = text.result_reason(result, row.content, row.target, config) end
 			if reason then return explain(row, reason, manual) end
 			row.result, row.shown, row.expanded = result, manual or config.display != "toggle", false
-			local formatted = text.prepare(result.text)
-			row.short, row.long = formatted.display(config.collapse_at)
-			row.full = formatted.display(0)
-			row.original = text.prepare(row.content).display(0)
+			local view = views[result]
+			if not view then
+				local formatted = text.prepare(result.text)
+				local short, long = formatted.display(config.collapse_at)
+				view = {short = short, long = long, full = formatted.display(0), original = prepared.display(0)}
+				views[result] = view
+			end
+			row.short, row.long, row.full, row.original = view.short, view.long, view.full, view.original
 			present(row)
 		end)
 		if previous then previous() end
@@ -125,7 +131,30 @@ fn incoming.register(rt, panels)
 	end
 	local fn accept(data, channel)
 		local row = remember(data, channel)
-		if row then run(row, false) end
+		if row and not row.queued then run(row, false) end
+	end
+	local fn history(messages, channel)
+		if not messages or #messages == 0 then return end
+		if #messages == 1 then return accept(messages[1], channel) end
+		local pending = {}
+		for _, data in ipairs(messages) do
+			local row = remember(data, channel)
+			if row and not row.attempted and not row.queued then
+				row.queued = true
+				pending[#pending+1] = row
+			end
+		end
+		-- Remember edits and deletes synchronously, but give each translation its own host budget.
+		local index, generation = 1, rt.generation
+		local fn process()
+			if generation != rt.generation then return end
+			local row = pending[index]
+			row.queued = nil
+			run(row, false)
+			index += 1
+			if pending[index] then queue.after(0, process) end
+		end
+		if pending[1] then queue.after(0, process) end
 	end
 	local fn remove(id)
 		drop(id)
@@ -144,14 +173,13 @@ fn incoming.register(rt, panels)
 	end, {dispatch.MessageCreate,dispatch.MessageUpdate,dispatch.MessageDelete,dispatch.MessageDeleteBulk})
 	astral.events.on(astral.Event.MessagesAhead, fn(event)
 		rt.track(event)
-		for _, data in ipairs(event.messages) do accept(data, event.channel_id) end
+		history(event.messages, event.channel_id)
 	end)
 	astral.net.intercept({ method = "GET", path = "^/api/v%d+/channels/%d+/messages", response = fn(req, response)
 		rt.observe()
 		local channel = req.path:match("/channels/(%d+)/messages$")
 		if not channel then return end
-		local messages = providers.decode(response.body)
-		for _, data in ipairs(messages or {}) do accept(data, channel) end
+		history(providers.decode(response.body), channel)
 	end })
 
 	local fn lookup(node)
@@ -172,6 +200,7 @@ fn incoming.register(rt, panels)
 		if not row.attempted and not row.edit and not row.queued then
 			row.queued = true
 			queue.after(0, fn()
+				row.queued = nil
 				if rows:peek(row.id) == row then run(row, false) end
 			end)
 		end

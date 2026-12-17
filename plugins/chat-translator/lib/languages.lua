@@ -161,8 +161,9 @@ local names, deep, google = {}, {}, { fil = "tl", zh = "zh-CN" }
 local aliases = { iw = "HE", jw = "JV", no = "NB", ku = "KMR", ["zh-CN"] = "ZH-HANS", ["zh-TW"] = "ZH-HANT" }
 local microsoft = { ["zh-CN"] = "zh-Hans", ["zh-TW"] = "zh-Hant", tl = "fil" }
 local excluded <const> = " am bm ny co dv doi en ee fy haw hmn ilo kn km rw gom kri lg mni-Mtei lus or pt nso ak "
+local priority = {"auto","ko","en","EN-US","EN-GB","ja","zh-CN","zh-TW","es","fr","de","ru","vi","th","id"}
 local rank = {}
-for i, code in ipairs({"auto","ko","en","EN-US","EN-GB","ja","zh-CN","zh-TW","es","fr","de","ru","vi","th","id"}) do
+for i, code in ipairs(priority) do
 	rank[code] = i
 end
 for code, en, ko in catalog:gmatch("([^|\n]+)|([^|]+)|([^\n]+)") do
@@ -173,11 +174,13 @@ for code, en, ko in catalog:gmatch("([^|\n]+)|([^|]+)|([^\n]+)") do
 		microsoft[code] ??= aliases[code]:lower()
 	end
 	if not excluded:find(" " .. code .. " ", 1, true) then
-		deep[code == "auto" and code or aliases[code] or code:upper()] = names[code]
+		local target = code == "auto" and code or aliases[code] or code:upper()
+		deep[target], rank[target] = names[code], rank[code]
 	end
 end
 for code, en, ko in extra:gmatch("([^|\n]+)|([^|]+)|([^\n]+)") do
 	deep[code] = { en = en, ko = ko }
+	rank[code] ??= rank[code:match("^[^-]+"):lower()]
 end
 
 fn languages.google_code(value)
@@ -215,22 +218,30 @@ fn languages.normalize(code, service, source)
 	return option
 end
 
-fn languages.options(locale, service, source)
-	local rows = {}
+local fn ordered(locale, service)
+	local rows, indexed = {}, {}
 	local fn add(code, label)
-		if source or code != "auto" then
-			rows[#rows+1] = { value = code, title = label[locale] }
-		end
+		local title = label[locale]
+		local key = string.char(rank[code] or #priority+1) .. title .. "\0" .. code
+		rows[#rows+1] = key
+		indexed[key] = { value = code, title = title }
 	end
 	for code, label in pairs(service:match("^deepl") and deep or names) do add(code, label) end
 	if service == "bing" then add("pt-PT", deep["PT-PT"]) end
-	local fn priority(row)
-		return rank[row.value] or rank[languages.google_code(row.value)] or math.huge
-	end
-	table.sort(rows, fn(a, b)
-		local x, y = priority(a), priority(b)
-		return x < y or x == y and a.title < b.title
-	end)
+	table.sort(rows)
+	for i, key in ipairs(rows) do rows[i] = indexed[key] end
 	return rows
+end
+local options = {}
+fn languages.options(locale, service, source)
+	if options.locale != locale or options.service != service then
+		options = {locale = locale, service = service, rows = ordered(locale, service)}
+	end
+	local result = {}
+	for i = source and 1 or 2, #options.rows do
+		local row = options.rows[i]
+		result[#result+1] = {value = row.value, title = row.title}
+	end
+	return result
 end
 return languages

@@ -1,7 +1,7 @@
 [[plugins]]
 id = "oneulffu.chat-translator"
 name = "ChatTranslator"
-version = "1.0.0"
+version = "1.0.1"
 min_api_version = "0.2.0"
 description = "Translate incoming and outgoing Discord messages with per-channel language preferences."
 icon = "LanguageIcon"

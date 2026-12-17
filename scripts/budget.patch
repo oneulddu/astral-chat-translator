@@ -1,0 +1,31 @@
+--- a/crates/tools-checks/src/plugin_tests.rs
++++ b/crates/tools-checks/src/plugin_tests.rs
+@@ -180,4 +180,17 @@
+ }
+
++thread_local! {
++    static COUNT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
++}
++
++unsafe extern "C" fn count(_: *mut LuaState, _: *mut lua::LuaDebug) {
++    COUNT.set(COUNT.get() + 1);
++}
++
++unsafe extern "C" fn instructions(state: *mut LuaState) -> c_int {
++    unsafe { lua::lua_pushinteger(state, COUNT.get()) };
++    1
++}
++
+ unsafe fn open_libraries(state: *mut LuaState) {
+     let standard: [(&str, lua::CFunction); 6] = [
+@@ -217,4 +230,10 @@
+         lua::set_field(state, lua::REGISTRYINDEX, regex::REGISTRY_KEY);
+         lua::lua_setglobal(state, c"regex".as_ptr());
++        lua::new_table(state);
++        set_function(state, "instructions", instructions);
++        set_function(state, "encode", astral_core::lua::host::api::astral_lua_json_encode);
++        set_function(state, "decode", astral_core::lua::host::api::astral_lua_json_decode);
++        lua::lua_setglobal(state, c"budget".as_ptr());
++        lua::lua_sethook(state, Some(count), lua::MASKCOUNT, 1);
+     }
+ }

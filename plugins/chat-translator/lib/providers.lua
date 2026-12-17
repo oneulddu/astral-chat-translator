@@ -10,8 +10,9 @@ local BING_CHUNK_UNITS, BING_BODY_BYTES = 2800, 128 * 1024
 local BING_DEFAULT_MS, BING_MIN_MS, BING_MARGIN_MS = 600000, 60000, 30000
 local session = { sequence = 0, bootstrap_id = 0 }
 
-local fn escape(char)
-	return string.format("%%%02X", char:byte())
+local escape = {}
+for byte = 0, 255 do
+	escape[string.char(byte)] = string.format("%%%02X", byte)
 end
 local fn encode(value)
 	return (value:gsub("[^%w_.~-]", escape))

@@ -91,6 +91,31 @@ fn translations.new(storage_error)
 		dirty = true
 		delayed.schedule()
 	end
+	local fn load_records(raw)
+		local decode, kind, cutoff = astral.json.decode, type, now() - ttl_ms
+		local index, head, tail, used, retained, total = {}, nil, nil, 0, 0, 0
+		local seen = {}
+		for record in raw:gmatch("\n([^\n]-),?%f[\n]") do
+			total += 1
+			local decoded, entry = pcall(decode, record)
+			if not decoded or kind(entry) != "table" or kind(entry.key) != "string" or seen[entry.key]
+				or kind(entry.created) != "number" or kind(entry.result) != "table"
+				or kind(entry.result.text) != "string" or kind(entry.result.detected) != "string" then
+				storage_error()
+				break
+			end
+			seen[entry.key] = true
+			if entry.created > cutoff then
+				entry.result, entry.line, entry.prev = nil, record, tail
+				if tail then tail.follow = entry else head = entry end
+				tail, index[entry.key] = entry, entry
+				used += #record + 2
+				retained += 1
+			end
+		end
+		entries, first, last, count, bytes = index, head, tail, retained, used
+		return total
+	end
 	fn api.configure(account, size, days)
 		local name = account and "ct-cache-" .. account .. ".json" or nil
 		local before = count
@@ -111,28 +136,16 @@ fn translations.new(storage_error)
 				if not ok or raw and (raw:sub(1,2) != "[\n" or raw:sub(-2) != "\n]") then
 					storage_error()
 				elseif raw then
-					for line in raw:gmatch("\n([^\n]+)") do
-						if line == "]" then break end
-						local record = line:gsub(",$","")
-						local entry = providers.decode(record)
-						local valid = entry and type(entry.key) == "string" and not entries[entry.key] and type(entry.created) == "number"
-							and type(entry.result) == "table" and type(entry.result.text) == "string" and type(entry.result.detected) == "string"
-						if not valid then
-							storage_error()
-							break
-						end
-						entry.result, entry.line = nil, record
-						before += 1
-						append(entry)
-					end
+					before = load_records(raw)
 				end
 			end
-		end
-		local node = first
-		while node do
-			local following = node.follow
-			if expired(node) then unlink(node) end
-			node = following
+		else
+			local node, cutoff = first, now() - ttl_ms
+			while node do
+				local following = node.follow
+				if node.created <= cutoff then unlink(node) end
+				node = following
+			end
 		end
 		while count > limit do unlink(first) end
 		if count != before then changed() end

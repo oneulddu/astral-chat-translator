@@ -89,4 +89,13 @@ host.action("Translator options…",node)
 host.choose("Retranslate")
 host.google("수동")
 assert(host.displayed["9"].text == "수동")
+local start = #host.requests
+local history = {message("10","first"),message("11","second"),message("12","third")}
+host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode(history)})
+card.build({channel_id="1",message_id="12"})
+host.advance(0)
+assert(#host.requests == start+3)
+for i, value in ipairs({"first","second","third"}) do
+	assert(host.requests[start+i].options.url:find("&q=" .. value,1,true), "history order: " .. value)
+end
 print("incoming ok")
