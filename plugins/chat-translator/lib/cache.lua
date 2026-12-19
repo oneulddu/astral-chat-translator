@@ -135,6 +135,7 @@ fn translations.new(storage_error)
 				local ok, raw = pcall(astral.files.read, name)
 				if not ok or raw and (raw:sub(1,2) != "[\n" or raw:sub(-2) != "\n]") then
 					storage_error()
+					if ok then changed() end
 				elseif raw then
 					before = load_records(raw)
 				end

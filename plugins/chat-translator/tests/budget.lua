@@ -132,6 +132,14 @@ if meter then
 end
 measure("history",host.hooks.GET.response,{path="/api/v9/channels/1/messages"},{body=astral.json.encode(messages)})
 host.advance(0)
+assert(#host.requests == 0)
+local fn render(batch)
+	for _, message in ipairs(batch) do
+		host.inserts["message.content:"].build({channel_id="1",message_id=message.id})
+	end
+end
+render(messages)
+host.advance(0)
 if peak > 0 then report("history timer peak",peak) end
 assert(#host.requests == 4)
 measure("settings after burst",astral.settings.set,"max_chars",8000)
@@ -145,6 +153,7 @@ for i=1,20 do
 	batch[i] = {id=tostring(100+i),author={id="2"},content=shared}
 end
 measure("shared history",host.hooks.GET.response,{path="/api/v9/channels/1/messages"},{body=astral.json.encode(batch)})
+render(batch)
 host.advance(0)
 assert(#host.requests == start+1, "expected one shared request")
 if peak > 0 then report("shared submission timer peak",peak) end
@@ -170,7 +179,7 @@ measure("native transform",host.transform,native,{message_id="101"})
 local input = ("**Hello** [site](https://example.com/a) <@123> `x` and ordinary text.\n"):rep(110)
 local prepared = measure("prepare",text.prepare,input)
 assert(measure("restore",prepared.restore,prepared.body) == input)
-assert(measure("display",prepared.display,0) == input)
+assert(measure("display",prepared.display,0) == ("Hello site <@123> x and ordinary text.\n"):rep(110))
 assert(table.concat(measure("bing chunks",text.message_chunks,prepared.body,2800)) == prepared.body)
 local providers = require("lib.providers")
 local await = astral.await

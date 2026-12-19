@@ -129,32 +129,8 @@ fn incoming.register(rt, panels)
 		end
 		return row
 	end
-	local fn accept(data, channel)
-		local row = remember(data, channel)
-		if row and not row.queued then run(row, false) end
-	end
 	local fn history(messages, channel)
-		if not messages or #messages == 0 then return end
-		if #messages == 1 then return accept(messages[1], channel) end
-		local pending = {}
-		for _, data in ipairs(messages) do
-			local row = remember(data, channel)
-			if row and not row.attempted and not row.queued then
-				row.queued = true
-				pending[#pending+1] = row
-			end
-		end
-		-- Remember edits and deletes synchronously, but give each translation its own host budget.
-		local index, generation = 1, rt.generation
-		local fn process()
-			if generation != rt.generation then return end
-			local row = pending[index]
-			row.queued = nil
-			run(row, false)
-			index += 1
-			if pending[index] then queue.after(0, process) end
-		end
-		if pending[1] then queue.after(0, process) end
+		for _, data in ipairs(messages or {}) do remember(data, channel) end
 	end
 	local fn remove(id)
 		drop(id)
@@ -164,7 +140,9 @@ fn incoming.register(rt, panels)
 	astral.events.on(astral.Event.Gateway, fn(event)
 		rt.observe()
 		local data = event.data
-		if event.type == dispatch.MessageCreate then accept(data)
+		if event.type == dispatch.MessageCreate then
+			local row = remember(data)
+			if row and not row.queued then run(row, false) end
 		elseif event.type == dispatch.MessageUpdate then remember(data, nil, true)
 		elseif event.type == dispatch.MessageDelete then remove(data.id)
 		elseif event.type == dispatch.MessageDeleteBulk then

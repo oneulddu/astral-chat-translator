@@ -107,6 +107,26 @@ check_prefix({a,"{"},"A",true)
 check_prefix({a,record("B",host.now-86400000)},"A",false)
 check_prefix({expired,b,a},"B",true)
 check_prefix({a,b,a},"B",true)
+local broken = "ct-cache-777.json"
+for _, raw in ipairs({"", "garbage", "[\n"..a, a.."\n]"}) do
+	host.files[broken] = raw
+	local errors = 0
+	local loaded = cache.new(fn() errors += 1 end)
+	loaded.configure("777",3,1)
+	assert(errors == 1 and host.files[broken] == raw)
+	host.advance(3000)
+	assert(not host.files[broken])
+	loaded.configure("888",3,1)
+	loaded.configure("777",3,1)
+	assert(errors == 1)
+end
+local saved_read, errors = astral.files.read, 0
+host.files[broken] = "[\n"..a.."\n]"
+astral.files.read = fn() error("transient") end
+local unreadable = cache.new(fn() errors += 1 end)
+unreadable.configure("777",3,1)
+astral.files.read = saved_read
+assert(errors == 1 and unreadable.flush() and host.files[broken] == "[\n"..a.."\n]")
 store.configure("111",5000,30)
 local keyless = {service="google"}
 local peak_kib = 0

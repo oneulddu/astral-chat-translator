@@ -61,6 +61,40 @@ assert(table.concat(split) == oversized)
 for _, piece in ipairs(split) do assert(#piece <= 639 and utf8.len(piece)) end
 assert(text.prepare("a `code` ||secret||").display(4) == "a …")
 assert(not text.prepare("a ||secret|| b").display(0):find("secret"))
+local markdown = "# **bold** *italic* _also_ __under__ ~~gone~~\n-# [site](https://e.test/a(b)) \\* \\_ \\`"
+assert(text.prepare(markdown).display(0) == "bold italic also under gone\nsite * _ `")
+assert(text.prepare("foo_bar 2 * 3 `**a** * b` ``a `b` c``").display(0) == "foo_bar 2 * 3 **a** * b a `b` c")
+assert(text.prepare("```lua\nx = a * b\n```").display(0) == "x = a * b")
+for _, fence in ipairs({"```","~~~"}) do
+	local raw = "Intro\n"..fence.."js\nx\n"..fence.." ||secret|| end"
+	local fenced = text.prepare(raw)
+	assert(fenced.display(0) == "Intro\nx ▰▰▰ end")
+	assert(fenced.display(12) == "Intro\nx ▰▰▰ …")
+	assert(fenced.restore(fenced.body) == raw)
+	local valid, err = pcall(fenced.restore,b..a.."secret"..c)
+	assert(not valid and err == "integrity")
+end
+local prose = "Use foo__bar and 2 ** 3 ~~ ](https://example.org)"
+local literal_card = text.prepare(prose.." **bold** __under__ ~~strike~~ [link](https://e.org)")
+assert(literal_card.display(0) == prose.." bold under strike link")
+assert(literal_card.display(#prose+3) == prose.." bo…")
+assert(literal_card.display(#prose-1) == prose:sub(1,-2).."…")
+assert(text.prepare("**unfinished __also ~~open").display(0) == "**unfinished __also ~~open")
+for _, pair in ipairs({
+	{"***both* bold** normal","both bold normal","both bold n…"},
+	{"___both_ underline__ normal","both underline normal","both underline n…"},
+	{"***both** italic* normal","both italic normal","both italic n…"},
+	{"___both__ italic_ normal","both italic normal","both italic n…"}
+}) do
+	local combined = text.prepare(pair[1])
+	assert(combined.display(0) == pair[2], pair[1])
+	assert(combined.display(#pair[2]-5) == pair[3], pair[1])
+	assert(combined.restore(combined.body) == pair[1])
+end
+assert(wiki.display(0) == "see https://en.wikipedia.org/wiki/A_B?q=**x**~y__z normal")
+assert(text.prepare("||**secret** `hidden` [x](https://secret)|| ok").display(0) == "▰▰▰ ok")
+local short, collapsed, stop = text.prepare("**abcd**ef").display(3)
+assert(short == "abc…" and collapsed and stop == 5)
 local rules = {skip_code=true,skip_same=true,skip_translated=true,max_chars=40,max_lines=2,confidence=0.6}
 for _, input in ipairs({" ", "∞★", "🙋🏻‍♀️", "1,200.30!", "<#123>", "https://discord.com", "`only code`", "<:hello:1>"}) do
 	assert(text.skip_reason(input,text.prepare(input),"ko",rules,true) == "nothing",input)

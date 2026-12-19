@@ -39,6 +39,36 @@ fn queue.after(ms, callback)
 	end
 end
 
+local fn wait(job, register)
+	astral.await(fn(resume)
+		local stop = register(resume)
+		job.interrupt = fn()
+			stop()
+			resume()
+		end
+	end)
+	job.interrupt = nil
+	if not job.active then error("cancelled", 0) end
+end
+
+fn queue.delay(job, ms)
+	if ms > 0 then wait(job, |resume| -> queue.after(ms, resume)) end
+end
+
+fn queue.acquire(job, lane)
+	if lane.busy then
+		wait(job, fn(resume)
+			lane[#lane+1] = resume
+			return || -> remove(lane, resume)
+		end)
+	end
+	lane.busy = true
+	job.release = fn()
+		local next_job = table.remove(lane, 1)
+		if next_job then next_job() else lane.busy = false end
+	end
+end
+
 fn queue.debounce(ms, max_wait_ms, callback)
 	local idle, ceiling
 	local fn cancel()
@@ -62,9 +92,13 @@ fn queue.new(concurrency)
 	local jobs, waiting, physical = {}, { interactive = {}, background = {} }, {}
 	local api = {}
 	local pump
-	local fn detach(job)
+	local fn deactivate(job)
+		job.active = false
 		job.stop()
-		job.active, jobs[job.key] = false, nil
+	end
+	local fn detach(job)
+		deactivate(job)
+		jobs[job.key] = nil
 		if job.lane then remove(job.lane, job) end
 	end
 	local fn notify(job, result, reason)
@@ -76,17 +110,23 @@ fn queue.new(concurrency)
 		if job.running then
 			job.running, physical[job] = false, nil
 			running -= 1
+			if job.release then job.release() end
 			pump()
 		end
 	end
+	local fn abort(job)
+		if job.interrupt then job.interrupt() end
+		-- Host cancellation drops the callback, not the worker. Keep the serial lane until completion.
+		if job.request_id and not job.release and astral.net.cancel(job.request_id) then settle(job) end
+	end
 	local fn cancel(job)
 		detach(job)
-		-- A successful host cancellation drops the callback, unlike a logical timeout.
-		if job.request_id and astral.net.cancel(job.request_id) then settle(job) end
+		abort(job)
 		notify(job, nil, "cancelled")
 	end
 	local fn timeout(job, reason)
 		detach(job)
+		if job.interrupt then job.interrupt() end
 		notify(job, nil, reason)
 	end
 	local fn run(job)
@@ -107,6 +147,7 @@ fn queue.new(concurrency)
 			job.lane, job.running, physical[job] = nil, true, true
 			running += 1
 			job.stop()
+			job.deadline = now() + REQUEST_MS
 			job.stop = queue.after(REQUEST_MS, || -> timeout(job, "timeout"))
 			astral.async(run, job)
 		end
@@ -118,7 +159,7 @@ fn queue.new(concurrency)
 		local promote = job and priority == "interactive" and job.lane == waiting.background
 		if (not job or promote) and #lane >= capacity[priority] then callback(nil, "busy"); return end
 		if not job then
-			job = { key = key, active = true, listeners = {}, work = work, timeout_ms = REQUEST_MS }
+			job = { key = key, active = true, listeners = {}, work = work }
 			job.stop = queue.after(QUEUE_MS, || -> timeout(job, "queue_timeout"))
 			jobs[key] = job
 		end
@@ -139,12 +180,12 @@ fn queue.new(concurrency)
 	fn api.invalidate()
 		local old = jobs
 		jobs, waiting = {}, { interactive = {}, background = {} }
+		for _, job in pairs(old) do deactivate(job) end
 		for job in pairs(physical) do
-			if job.request_id and astral.net.cancel(job.request_id) then settle(job) end
+			if job.interrupt and not job.release then job.interrupt() end
 		end
+		for job in pairs(physical) do abort(job) end
 		for _, job in pairs(old) do
-			job.stop()
-			job.active = false
 			notify(job, nil, "cancelled")
 		end
 	end

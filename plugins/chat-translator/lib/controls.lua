@@ -63,7 +63,7 @@ fn controls.new(rt, send)
 		if type(info) == "table" then items[1] = info
 		elseif input then subtitle = info
 		elseif info then items[1] = ui.card({{type="text", text=info}}) end
-		if input then header[1] = {type = "input", key = "value", text = input, action = "1", change_action = "edit"} end
+		if input then header[1] = {type = "input", key = "value", value = input, action = "1", change_action = "edit"} end
 		for i, choice in ipairs(options) do
 			local action = tostring(i)
 			if choice.style then
@@ -158,7 +158,7 @@ fn controls.new(rt, send)
 				shortcuts[2] = ui.button(language(code),code)
 			end
 			local header = {
-				{type = "input", key = field, text = query, change_action = "search", action = "search", label = label("search")},
+				{type = "input", key = field, value = query, placeholder = label("search"), change_action = "search", action = "search", label = label("search")},
 				ui.buttons(shortcuts)
 			}
 			local items, paging = {}, {}

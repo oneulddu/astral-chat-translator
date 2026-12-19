@@ -88,6 +88,8 @@ local fn history(id,channel,value)
 	local path = "/api/v9/channels/" .. channel .. "/messages"
 	local body = astral.json.encode({{id=id,channel_id=channel,author={id="55"},content=value}})
 	host.hooks.GET.response({path=path},{body=body})
+	host.inserts["message.content:"].build({channel_id=channel,message_id=id})
+	host.advance(0)
 end
 host.inserts["search.entry"].build(node)
 history("2222","5","unresolved")

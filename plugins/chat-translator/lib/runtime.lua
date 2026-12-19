@@ -24,8 +24,8 @@ fn runtime.new()
 	end
 	fn rt.stop()
 		rt.stopped = true
-		queue.cancel_timers()
 		invalidate(true)
+		queue.cancel_timers()
 		rt.cache.flush()
 	end
 	fn rt.configure(switched)

@@ -42,7 +42,7 @@ assert(#host.requests == 1)
 host.advance(1)
 assert(host.requests[2].options.url:find("q=edited",1,true))
 local mixed = "a"..("가"):rep(2667).."🦋"
-host.google(mixed)
+host.google("**"..mixed.."**")
 assert(not host.displayed["2"])
 assert(card_text(16) == "a"..("가"):rep(479).."…")
 local collapsed = card.build(node).children[1].children
@@ -53,9 +53,13 @@ host.gateway(dispatch.MessageDelete,{id="2"})
 assert(not card.build(node))
 astral.settings.set("display","dual")
 host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode({message("3","history")})})
-host.google("기록")
 node.message_id = "3"
+card.build(node)
+host.advance(0)
+host.google("**기록**")
 assert(not host.displayed["3"] and card_text(16) == "기록")
+host.action("Copy translation",node)
+assert(host.copied == "**기록**")
 node.message_id = "31"
 host.gateway(dispatch.MessageCreate,message("31","two languages"))
 host.google("a"..("가"):rep(510))
@@ -70,6 +74,8 @@ host.action("Copy translation",node)
 assert(host.copied == cluster.."end")
 astral.settings.set("display","compact")
 host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={message("4","ahead")}})
+card.build({channel_id="1",message_id="4"})
+host.advance(0)
 host.google("다음")
 assert(host.displayed["4"] and not card.build({channel_id="1",message_id="4"}))
 host.gateway(dispatch.MessageDeleteBulk,{ids={"3","4"}})
@@ -90,6 +96,10 @@ host.gateway(dispatch.MessageCreate,message("7","low"))
 host.google("희박","en",0.2)
 node.message_id = "7"
 assert(card.build(node).text == "Low confidence")
+node.message_id = "70"
+host.gateway(dispatch.MessageCreate,message("70","plain card"))
+host.google("# 제목\n`foo_bar` ||비밀||")
+assert(card_text(13) == "제목\nfoo_bar ▰▰▰")
 host.gateway(dispatch.MessageCreate,message("8","erase"))
 host.gateway(dispatch.MessageDelete,{id="8"})
 assert(host.cancelled[#host.requests])
@@ -157,13 +167,28 @@ assert(card_text(16):sub(-3) == "…")
 card.press(node,"flip")
 assert(card.build(node).text == "Show translation")
 local start = #host.requests
-local history = {message("10","first"),message("11","second"),message("12","third")}
-host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode(history)})
-card.build({channel_id="1",message_id="12"})
-host.advance(0)
-assert(#host.requests == start+3)
-for i, value in ipairs({"first","second","third"}) do
-	assert(host.requests[start+i].options.url:find("&q=" .. value,1,true), "history order: " .. value)
+for _, base in ipairs({100,200}) do
+	local history = {}
+	for i=1,100 do history[i] = message(tostring(base+i),"history"..(base+i)) end
+	if base == 100 then
+		host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode(history)})
+	else
+		host.emit(astral.Event.MessagesAhead,{channel_id="1",messages=history})
+	end
+	host.advance(0)
+	assert(#host.requests == start)
+	host.gateway(dispatch.MessageDelete,{id=tostring(base+50)})
+	card.build({channel_id="1",message_id=tostring(base+50)})
+	for _index, offset in ipairs({84,1,100}) do
+		node.message_id = tostring(base+offset)
+		card.build(node)
+		card.build(node)
+		host.advance(0)
+		start += 1
+		assert(#host.requests == start and host.requests[start].options.url:find("&q=history"..node.message_id,1,true))
+		host.google("기록"..node.message_id)
+		assert(card.build(node).text == "Show translation")
+	end
 end
 astral.settings.set("display","translated")
 node.message_id = "32"
@@ -171,6 +196,10 @@ local original = "ab"..("한글"):rep(180).."🦋"
 host.gateway(dispatch.MessageCreate,message("32",original))
 host.google("translated")
 assert(card_text(14) == original)
+node.message_id = "320"
+host.gateway(dispatch.MessageCreate,message("320","**hello** ||secret||"))
+host.google("\u{E000}0\u{E001}안녕\u{E000}1\u{E001} \u{E000}2\u{E001}비밀\u{E000}3\u{E001}")
+assert(card_text(14) == "hello ▰▰▰")
 astral.settings.set("show_original",false)
 node.message_id = "13"
 host.gateway(dispatch.MessageCreate,message("13","<@1> **hello** <#2> <:yay:3> [site](https://example.com) <@&4>"))
@@ -301,4 +330,60 @@ assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
 host.action("Hide translation",node)
 card.press(node,card.build(node).action)
 assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
+astral.settings.set("simple_mode",false)
+astral.settings.set("show_original",true)
+astral.settings.set("collapse_at",20)
+for _, mode in ipairs({"dual","translated"}) do
+	astral.settings.set("display",mode)
+	node.message_id = mode
+	local intro = mode == "dual" and "Intro" or "Start"
+	local ending = " after the hidden text"
+	host.gateway(dispatch.MessageCreate,message(mode,intro.."\n```js\nx\n``` ||secret||"..ending))
+	host.action("Translate",node)
+	host.google("Title\n"..token(0).." "..token(1).."secret"..token(2)..ending)
+	local size = mode == "dual" and 16 or 14
+	local clean = (mode == "dual" and "Title" or intro).."\nx ▰▰▰"..ending
+	assert(card_text(size) == (mode == "dual" and "Title\nx ▰▰▰ after th…" or clean))
+	card.press(node,"expand")
+	assert(card_text(size) == clean)
+	host.action("Copy translation",node)
+	assert(host.copied == "Title\n```js\nx\n``` ||secret||"..ending)
+end
+local prose = "Use foo__bar and 2 ** 3 ~~ ](https://example.org)"
+astral.settings.set("collapse_at",50)
+astral.settings.set("display","dual")
+node.message_id = "501"
+host.gateway(dispatch.MessageCreate,message("501","literal tokens"))
+host.google(prose.." **bold**")
+assert(card_text(16) == (prose.." bold"):sub(1,50).."…")
+card.press(node,"expand")
+assert(card_text(16) == prose.." bold")
+astral.settings.set("display","translated")
+astral.settings.set("collapse_at",0)
+node.message_id = "502"
+host.gateway(dispatch.MessageCreate,message("502",prose.." **bold**"))
+host.google("Use foo"..token(0).."bar and 2 "..token(1).." 3 "..token(2).." "..token(3).." "..token(4).."굵게"..token(5))
+local literal_spans = host.transform({{text=prose.." "},{text="bold",bold=true}},node)
+assert(literal_spans[1].text == prose.." " and literal_spans[2].bold and literal_spans[2].text == "굵게")
+astral.settings.set("display","dual")
+node.message_id = "503"
+host.gateway(dispatch.MessageCreate,message("503","unlimited nested card"))
+host.google("***both* bold** normal")
+assert(card_text(16) == "both bold normal")
+astral.settings.set("collapse_at",10)
+node.message_id = "504"
+host.gateway(dispatch.MessageCreate,message("504","collapsed nested card"))
+host.google("***both* bold** normal")
+assert(card_text(16) == "both bold …")
+card.press(node,"expand")
+assert(card_text(16) == "both bold normal")
+astral.settings.set("display","translated")
+astral.settings.set("collapse_at",0)
+node.message_id = "505"
+host.gateway(dispatch.MessageCreate,message("505","***first* second** third"))
+host.google(token(0).."both"..token(1).." bold"..token(2).." normal")
+local combined = host.transform({{text="first",bold=true,font="Italic"},{text=" second",bold=true},{text=" third"}},node)
+assert(#combined == 3 and combined[1].text == "both" and combined[1].bold and combined[1].font == "Italic")
+assert(combined[2].text == " bold" and combined[2].bold and not combined[2].font)
+assert(combined[3].text == " normal" and not combined[3].bold and not combined[3].font)
 print("incoming ok")

@@ -53,4 +53,46 @@ local fired = 0
 local debounced = queue.debounce(3000,15000,fn() fired = fired + 1 end)
 for _ = 1,8 do debounced.schedule(); host.advance(2000) end
 assert(fired == 1 and not next(host.timers))
+for _, mode in ipairs({"cancel","invalidate"}) do
+	local reason
+	local abort = q.request(nil,"interactive",http,fn(_result,err) reason = err end)
+	local sent = #host.requests
+	host.reply({status=429})
+	if mode == "cancel" then abort() else q.invalidate() end
+	assert(reason == "cancelled" and not next(host.timers))
+	host.advance(15000)
+	assert(#host.requests == sent)
+end
+local fn bing(job)
+	return require("lib.providers").translate(job,{service="bing"},"hi","auto","ko")
+end
+local outcome = {}
+local fn finished(_result,err) outcome[#outcome+1] = err end
+local abandon = q.request("bing","background",bing,finished)
+local held = #host.requests
+abandon()
+host.advance(2000)
+q.request("bing","background",bing,finished)
+host.advance(13500)
+assert(host.requests[held].running and #host.requests == held and #outcome == 1 and outcome[1] == "cancelled")
+host.reply({ok=false},held)
+host.advance(249)
+assert(#host.requests == held)
+host.advance(1)
+assert(#host.requests == held+1)
+host.reply({status=503})
+assert(outcome[2] == "network" and not next(host.timers))
+host.settings.incoming = true
+host.start()
+host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={}})
+for _, mode in ipairs({"configure","stop"}) do
+	host.gateway(astral.DispatchType.MessageCreate,{id=mode,channel_id="1",author={id="2"},content=mode})
+	host.reply({status=429})
+	local sent = #host.requests
+	if mode == "configure" then astral.settings.set("max_chars",8000) else astral.on_stop() end
+	assert(not next(host.timers))
+	host.advance(15000)
+	assert(#host.requests == sent)
+end
+assert(host.max_timers == 1)
 print("queue ok: 96 waiting, peak host timers " .. host.max_timers)

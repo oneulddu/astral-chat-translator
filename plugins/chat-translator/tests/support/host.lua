@@ -182,7 +182,7 @@ astral.net = {
 	end,
 	request = fn(options,callback)
 		assert(#options.url <= 4096,"astral.net.request: URL exceeds 4096 bytes")
-		host.requests[#host.requests+1] = {options = options, reply = callback}
+		host.requests[#host.requests+1] = {options = options, reply = callback, running = true}
 		return #host.requests
 	end,
 	cancel = fn(id) host.cancelled[id] = true; return true end,
@@ -190,7 +190,10 @@ astral.net = {
 	release = fn(id,changes) host.released[id],host.held[id] = changes or true,nil end
 }
 fn host.reply(response, id)
-	host.requests[id or #host.requests].reply(response)
+	id = id or #host.requests
+	local request = host.requests[id]
+	request.running = false
+	if not host.cancelled[id] then request.reply(response) end
 end
 fn host.google(value, detected, confidence)
 	host.reply({ok = true, json = {sentences = {{trans = value}}, src = detected or "en", confidence = confidence}})
@@ -233,6 +236,20 @@ fn host.option(title)
 	return find_option(spec.header,title) or find_option(spec.items,title) or find_option(spec.footer,title)
 		or error("No option: " .. title)
 end
+local fn render_sheet(sheet, spec)
+	sheet.spec = spec
+	for _, item in ipairs(spec.header or {}) do
+		if item.type == "input" then
+			sheet.input = sheet.kept[item.key] or item.value or ""
+			sheet.hint = item.placeholder or ""
+			sheet.edit = fn(value)
+				sheet.kept[item.key] = value
+				sheet.input = value
+				sheet.press(item.change_action,value)
+			end
+		end
+	end
+end
 astral.ui = {
 	text_transform = fn(callback) host.transform = callback end,
 	refresh = fn() end,
@@ -252,10 +269,11 @@ astral.ui = {
 		end, press = press, path = path}
 	end,
 	sheet = fn(spec,callback)
-		host.sheet = {spec = spec, press = callback}
+		host.sheet = {kept = {}, press = callback}
+		render_sheet(host.sheet,spec)
 		return host.sheet
 	end,
-	sheet_update = fn(sheet,spec) sheet.spec = spec end,
+	sheet_update = render_sheet,
 	sheet_close = fn(sheet) sheet.closed = true; sheet.press("closed") end
 }
 fn host.action(title,node)

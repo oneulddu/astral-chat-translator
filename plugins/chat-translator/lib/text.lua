@@ -1,5 +1,10 @@
 local languages = require("lib.languages")
 local text = {}
+text.BOLD, text.ITALIC, text.UNDERLINE, text.STRIKE = 1, 2, 4, 8
+text.markers = {
+	["*"]=text.ITALIC, ["**"]=text.BOLD, ["***"]=text.BOLD | text.ITALIC,
+	["_"]=text.ITALIC, ["__"]=text.UNDERLINE, ["___"]=text.UNDERLINE | text.ITALIC, ["~~"]=text.STRIKE
+}
 local OPEN, CLOSE = "\u{E000}", "\u{E001}"
 local token_run = regex.new("/" .. OPEN .. "+(?:[0-9]+" .. CLOSE .. ")?/u")
 local letters = regex.new([[/\p{L}/u]])
@@ -57,8 +62,11 @@ local fn inline(line, literal, protect)
 			item.skip = true
 			pending.link = item
 		elseif part:sub(1, 2) == "](" then
-			if pending.link then pending.link.skip = false; pending.link = nil end
-			if line:sub(last+1, last+1) == ")" then item.last += 1 end
+			local closed = line:sub(last+1, last+1) == ")"
+			if closed then item.last += 1 end
+			if pending.link and closed then pending.link.skip = false
+			else item.unpaired = true end
+			pending.link = nil
 		elseif part == "_" or part == "*" or part == "***" or part == "___" then
 			local delimiter = part:sub(1,1)
 			local before, after = first > 1 and line:sub(first-1, first-1) or "", line:sub(last+1, last+1)
@@ -85,7 +93,7 @@ local fn inline(line, literal, protect)
 	for _, item in ipairs(matches) do
 		if item.first >= cursor and not item.skip then
 			literal(line:sub(cursor, item.first-1))
-			protect(line:sub(item.first, item.last))
+			protect(line:sub(item.first, item.last), item.unpaired, line, item.first, item.last)
 			cursor = item.last + 1
 		end
 	end
@@ -96,6 +104,27 @@ local fn fence(line)
 	local start = line:match("^[ \t>]*()")
 	local run = line:match("^```+", start) or line:match("^~~~+", start)
 	if run then return run, start + #run end
+end
+
+local fn display_token(value)
+	if text.markers[value] or value == "[" or value:sub(1,2) == "](" then return "" end
+	local first = value:sub(1,1)
+	if first == "\\" then return value:sub(2) end
+	if first == "`" then
+		local ticks = value:match("^`+")
+		if #ticks <= 2 then return value:sub(#ticks+1,-#ticks-1) end
+	end
+	local run, start = fence(value)
+	if run then
+		local body = value:sub(start)
+		local newline = body:find("[\r\n]")
+		if newline then
+			return (body:sub(newline):gsub("^\r?\n?", ""):gsub("[\r\n]+[ \t>]*" .. run .. run:sub(1,1) .. "*[ \t]*$", ""))
+		end
+		return (body:gsub(run .. "$", ""))
+	end
+	if heading:search(value) then return "" end
+	return value
 end
 
 fn text.prepare(input)
@@ -109,7 +138,7 @@ fn text.prepare(input)
 	end
 	local prefix = OPEN:rep(width)
 	local body, plain, parts = {}, {}, {}
-	local hidden, inside, has_spoiler, emphasis = {}, false, false, {}
+	local hidden, inside, has_spoiler, emphasis, unpaired = {}, false, false, {}, {}
 	local fn literal(fragment)
 		body[#body+1], plain[#plain+1] = fragment, fragment
 	end
@@ -119,15 +148,29 @@ fn text.prepare(input)
 		elseif inside then hidden[#parts+1] = true end
 		plain[#plain+1], parts[#parts+1] = " ", fragment
 	end
-	local fn protect(fragment)
-		if fragment == "**" or fragment == "__" or fragment == "~~" then
-			emphasis[fragment] = not emphasis[fragment]
+	local fn close_marker(delimiter)
+		unpaired[emphasis[delimiter]], emphasis[delimiter] = nil, nil
+	end
+	local fn protect(fragment, unmatched, line, first, last)
+		if unmatched then unpaired[#parts+1] = true
+		elseif fragment == "**" or fragment == "__" or fragment == "~~" or fragment == "***" or fragment == "___" then
+			local delimiter = fragment:sub(1,2)
+			local before = first > 1 and line:sub(first-1, first-1) or ""
+			local after = line:sub(last+1, last+1)
+			if emphasis[delimiter] and before:match("%S") and (delimiter != "__" or not after:match("%w")) then
+				close_marker(delimiter)
+			else
+				unpaired[#parts+1] = true
+				if after:match("%S") and (delimiter != "__" or not before:match("%w")) then
+					emphasis[delimiter] = #parts+1
+				end
+			end
 		elseif #fragment > 2 and fragment:match("^[Hh][Tt][Tt][Pp][Ss]?://") then
 			local trimmed, punct = fragment:match("^(.-)([.,:;!?]+)$")
 			local base, closers = trimmed or fragment, {}
 			while #base > 2 and emphasis[base:sub(-2)] do
 				local suffix = base:sub(-2)
-				emphasis[suffix] = false
+				close_marker(suffix)
 				closers[#closers+1] = suffix
 				base = base:sub(1, -3)
 			end
@@ -149,9 +192,10 @@ fn text.prepare(input)
 		local line = input:sub(cursor, eol-1)
 		local run, start = fence(line)
 		if opened then
-			if run and run:sub(1, #opened) == opened and not line:sub(start):find("%S") then
-				protect(input:sub(block_start, eol-1))
+			if run and run:sub(1, #opened) == opened then
+				protect(input:sub(block_start, cursor+start-2))
 				opened = nil
+				inline(line:sub(start), literal, protect)
 			end
 		elseif run then
 			local _, finish = line:find(run, start, true)
@@ -199,20 +243,22 @@ fn text.prepare(input)
 		return table.concat(result)
 	end
 	local fn display(limit)
-		if limit == 0 and not input:find("||", 1, true) then return input, false end
+		if #parts == 0 and (limit == 0 or astral.text.length(input) <= limit) then return input, false end
 		local visible_parts, masked, part_index, length, bytes = {}, false, 0, 0, 0
 		for i, fragment in ipairs(body) do
 			local protected = fragment:sub(1,#prefix) == prefix
 			if protected then
 				part_index += 1
 				fragment = parts[part_index]
+				if unpaired[part_index] then protected = false end
 			end
 			local raw_bytes = #fragment
 			if fragment == "||" then
 				masked = not masked
 				fragment = masked and "▰▰▰" or ""
-			elseif masked then fragment = "" end
-			local size = astral.text.length(fragment)
+			elseif masked then fragment = ""
+			elseif protected then fragment = display_token(fragment) end
+			local size = limit > 0 and astral.text.length(fragment) or 0
 			if limit > 0 and length + size > limit then
 				if not protected then visible_parts[i] = astral.text.truncate(fragment, limit-length, "") end
 				return table.concat(visible_parts) .. "…", true, bytes + #(visible_parts[i] or "")
@@ -221,7 +267,7 @@ fn text.prepare(input)
 			length += size
 			visible_parts[i] = fragment
 		end
-		return limit > 0 and not input:find("||",1,true) and input or table.concat(visible_parts), false
+		return table.concat(visible_parts), false
 	end
 	-- Keep only alternating prose/token byte lengths, not three run tables per retained row.
 	local fn layout()
@@ -230,13 +276,17 @@ fn text.prepare(input)
 		for _, fragment in ipairs(body) do
 			if fragment:sub(1,#prefix) == prefix then
 				part += 1
-				lengths[part] = utf8.char(prose, #parts[part])
-				prose = 0
+				if unpaired[part] then prose += #parts[part]
+				else
+					lengths[#lengths+1] = utf8.char(prose, #parts[part])
+					prose = 0
+				end
 			else
 				prose += #fragment
 			end
 		end
-		lengths[part+1] = utf8.char(prose)
+		if #lengths == 0 then return end
+		lengths[#lengths+1] = utf8.char(prose)
 		return table.concat(lengths)
 	end
 	local visible = table.concat(plain)

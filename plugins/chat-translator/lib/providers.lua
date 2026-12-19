@@ -1,4 +1,5 @@
 local languages = require("lib.languages")
+local queue = require("lib.queue")
 local text = require("lib.text")
 local providers = { azure_default = "https://api.cognitive.microsofttranslator.com" }
 local SAFE_INTEGER = 9007199254740991
@@ -8,7 +9,9 @@ local BING_PAGE = BING_ORIGIN .. "/translator"
 local BING_AGENT <const> = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 local BING_CHUNK_UNITS, BING_BODY_BYTES = 2800, 128 * 1024
 local BING_DEFAULT_MS, BING_MIN_MS, BING_MARGIN_MS = 600000, 60000, 30000
-local session = { sequence = 0, bootstrap_id = 0 }
+local BING_PACE_MS, BACKOFF_MS, MIN_HTTP_MS = 250, 1000, 1000
+local session = { sequence = 0, lane = {}, next_at = 0 }
+local now = astral.time.now_ms
 
 local escape = {}
 for byte = 0, 255 do
@@ -89,18 +92,44 @@ fn providers.decode(raw)
 end
 
 local status_errors = { [400] = "invalid", [401] = "auth", [403] = "auth", [429] = "rate", [456] = "quota" }
-local fn request(job, options, bing, html)
+local fn retry_delay(headers)
+	for name, value in pairs(headers or {}) do
+		if name:lower() == "retry-after" then
+			local seconds = tonumber(value)
+			if seconds and seconds >= 0 then return math.ceil(seconds * 1000.0) end
+		end
+	end
+	return BACKOFF_MS
+end
+local fn send(job, options, bing)
+	if bing then queue.delay(job, session.next_at - now()) end
 	if job.observe then job.observe() end
 	if not job.active then error("cancelled", 0) end
-	options.timeout_ms = job.timeout_ms
+	if job.deadline then
+		options.timeout_ms = job.deadline - now()
+		if options.timeout_ms < MIN_HTTP_MS then error("timeout", 0) end
+	end
 	local response = astral.await(fn(done)
 		local ok, id = pcall(astral.net.request, options, done)
 		if not ok or not id then error("network", 0) end
 		job.request_id = id
 	end)
 	job.request_id = nil
-	if job.observe then job.observe() end
+	if bing then session.next_at = now() + BING_PACE_MS end
+	if job.active and job.observe then job.observe() end
 	if not job.active then error("cancelled", 0) end
+	return response
+end
+local fn request(job, options, service, html)
+	local bing = service == "bing"
+	local response = send(job, options, bing)
+	if response?.status == 429 and service and not html and not job.retried then
+		local available = job.deadline - now() - MIN_HTTP_MS
+		if available <= 0 then error("rate", 0) end
+		job.retried = true
+		queue.delay(job, math.min(available, retry_delay(response.headers)))
+		response = send(job, options, bing)
+	end
 	if not response or not response.ok then
 		local reason = status_errors[response?.status] or "network"
 		error(bing and reason == "auth" and "bing_session" or reason, 0)
@@ -130,7 +159,7 @@ local fn translate_chunks(chunks, translate)
 end
 
 local fn google_piece(job, url)
-	local data = request(job, {method = "GET", url = url})
+	local data = request(job, {method = "GET", url = url}, "google")
 	if type(data.sentences) != "table" then error("response", 0) end
 	local segments = {}
 	for _, entry in ipairs(data.sentences) do
@@ -149,7 +178,7 @@ local fn google(job, value, source, target)
 	return translate_chunks(chunks, fn(content) return google_piece(job, prefix .. encode(content)) end)
 end
 
-local fn bing_config(html, bootstrap_id)
+local fn bing_config(html)
 	if type(html) != "string" or #html > 2 * 1024 * 1024 then error("response", 0) end
 	local ig = html:match('IG:%s*"([^"]+)"')
 	local iid = html:match('data%-iid="([^"]+)"')
@@ -161,7 +190,7 @@ local fn bing_config(html, bootstrap_id)
 		or type(tuple[2]) != "string" or #tuple[2] == 0 or #tuple[2] > 4096 then error("response", 0) end
 	local lifetime = tuple[3] ?? BING_DEFAULT_MS
 	if type(lifetime) != "number" or not (lifetime >= 0 and lifetime < math.huge) then error("response", 0) end
-	return { bootstrap_id = bootstrap_id, ig = encode(ig), iid = encode(iid), token = encode(tuple[2]),
+	return { ig = encode(ig), iid = encode(iid), token = encode(tuple[2]),
 		key = math.tointeger(tuple[1]), expires = astral.time.now_ms() + math.max(BING_MIN_MS, lifetime) - BING_MARGIN_MS }
 end
 
@@ -178,11 +207,9 @@ end
 local fn bing_piece(job, content, source, target)
 	for attempt = 1, 2 do
 		if not fresh() then
-			session.bootstrap_id += 1
-			local id = session.bootstrap_id
 			local html = request(job, { url = BING_PAGE, method = "GET",
-				headers = { Accept = "text/html", ["User-Agent"] = BING_AGENT } }, true, true)
-			if not fresh() or session.config.bootstrap_id < id then session.config = bing_config(html, id) end
+				headers = { Accept = "text/html", ["User-Agent"] = BING_AGENT } }, "bing", true)
+			session.config = bing_config(html)
 		end
 		local config = session.config
 		local body = "fromLang=" .. encode(source) .. "&text=" .. encode(content) .. "&token=" .. config.token
@@ -194,18 +221,19 @@ local fn bing_piece(job, content, source, target)
 				.. "&SFX=" .. session.sequence .. "&ref=TThis&edgepdftranslator=1",
 			method = "POST", body = body, headers = { ["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8",
 				Accept = "application/json", Origin = BING_ORIGIN, Referer = BING_PAGE, ["User-Agent"] = BING_AGENT }
-		}, true)
+		}, "bing")
 		if root[1] or root.statusCode == nil then
 			local result, detected = extract(root)
 			if type(result) != "string" or not result:find("%S") or astral.text.length(result) > 128000 then error("response", 0) end
 			return result, detected
 		end
-		if session.config == config then session.config = nil end
+		session.config = nil
 		if attempt == 2 then error("bing_session", 0) end
 	end
 end
 
 local fn bing(job, value, source, target)
+	queue.acquire(job, session.lane)
 	local chunks = text.message_chunks(value, BING_CHUNK_UNITS)
 	local from = source == "auto" and "auto-detect" or source
 	local translated, detected = translate_chunks(chunks, fn(content) return bing_piece(job, content, from, target) end)

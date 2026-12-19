@@ -18,11 +18,8 @@ local fn runs_of(value, lengths, stop)
 	return runs
 end
 
-local BOLD, ITALIC, UNDERLINE, STRIKE = 1, 2, 4, 8
-local markers = {
-	["*"]=ITALIC, ["**"]=BOLD, ["***"]=BOLD | ITALIC,
-	["_"]=ITALIC, ["__"]=UNDERLINE, ["___"]=UNDERLINE | ITALIC, ["~~"]=STRIKE
-}
+local BOLD, UNDERLINE, STRIKE = text.BOLD, text.UNDERLINE, text.STRIKE
+local markers = text.markers
 
 -- Odd entries are prose, even entries are protected Discord syntax.
 local fn walk(runs, prose, native, mask)

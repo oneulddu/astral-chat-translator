@@ -1,7 +1,7 @@
 id = "oneulffu.chat-translator"
 name = "ChatTranslator"
 description = "Translate incoming and outgoing Discord messages with per-channel language preferences."
-version = "1.0.5"
+version = "1.0.6"
 min_api_version = "0.2.0"
 icon = "LanguageIcon"
 main = "main.lua"
