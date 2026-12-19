@@ -9,8 +9,8 @@ local BING_PAGE = BING_ORIGIN .. "/translator"
 local BING_AGENT <const> = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 local BING_CHUNK_UNITS, BING_BODY_BYTES = 2800, 128 * 1024
 local BING_DEFAULT_MS, BING_MIN_MS, BING_MARGIN_MS = 600000, 60000, 30000
-local BING_PACE_MS, BACKOFF_MS, MIN_HTTP_MS = 250, 1000, 1000
-local session = { sequence = 0, lane = {}, next_at = 0 }
+local BACKOFF_MS, MIN_HTTP_MS = 1000, 1000
+local session = { sequence = 0, bootstrap = {} }
 local now = astral.time.now_ms
 
 local escape = {}
@@ -101,8 +101,7 @@ local fn retry_delay(headers)
 	end
 	return BACKOFF_MS
 end
-local fn send(job, options, bing)
-	if bing then queue.delay(job, session.next_at - now()) end
+local fn send(job, options)
 	if job.observe then job.observe() end
 	if not job.active then error("cancelled", 0) end
 	if job.deadline then
@@ -115,20 +114,19 @@ local fn send(job, options, bing)
 		job.request_id = id
 	end)
 	job.request_id = nil
-	if bing then session.next_at = now() + BING_PACE_MS end
 	if job.active and job.observe then job.observe() end
 	if not job.active then error("cancelled", 0) end
 	return response
 end
 local fn request(job, options, service, html)
 	local bing = service == "bing"
-	local response = send(job, options, bing)
+	local response = send(job, options)
 	if response?.status == 429 and service and not html and not job.retried then
 		local available = job.deadline - now() - MIN_HTTP_MS
 		if available <= 0 then error("rate", 0) end
 		job.retried = true
 		queue.delay(job, math.min(available, retry_delay(response.headers)))
-		response = send(job, options, bing)
+		response = send(job, options)
 	end
 	if not response or not response.ok then
 		local reason = status_errors[response?.status] or "network"
@@ -207,9 +205,13 @@ end
 local fn bing_piece(job, content, source, target)
 	for attempt = 1, 2 do
 		if not fresh() then
-			local html = request(job, { url = BING_PAGE, method = "GET",
-				headers = { Accept = "text/html", ["User-Agent"] = BING_AGENT } }, "bing", true)
-			session.config = bing_config(html)
+			queue.acquire(job, session.bootstrap)
+			if not fresh() then
+				local html = request(job, { url = BING_PAGE, method = "GET",
+					headers = { Accept = "text/html", ["User-Agent"] = BING_AGENT } }, "bing", true)
+				session.config = bing_config(html)
+			end
+			job.release()
 		end
 		local config = session.config
 		local body = "fromLang=" .. encode(source) .. "&text=" .. encode(content) .. "&token=" .. config.token
@@ -227,13 +229,12 @@ local fn bing_piece(job, content, source, target)
 			if type(result) != "string" or not result:find("%S") or astral.text.length(result) > 128000 then error("response", 0) end
 			return result, detected
 		end
-		session.config = nil
+		if session.config == config then session.config = nil end
 		if attempt == 2 then error("bing_session", 0) end
 	end
 end
 
 local fn bing(job, value, source, target)
-	queue.acquire(job, session.lane)
 	local chunks = text.message_chunks(value, BING_CHUNK_UNITS)
 	local from = source == "auto" and "auto-detect" or source
 	local translated, detected = translate_chunks(chunks, fn(content) return bing_piece(job, content, from, target) end)

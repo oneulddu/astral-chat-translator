@@ -17,10 +17,21 @@ fn incoming.register(rt, panels)
 	-- Coalesced requests deliver the same result object to every matching row.
 	local views = setmetatable({}, {__mode = "k"})
 	local order = {}
+	local pending, cancel_drain = {}, nil
+	local fn clear_pending()
+		if cancel_drain then cancel_drain(); cancel_drain = nil end
+		pending = {}
+	end
 	local fn drop(id, newest)
 		local row = rows:peek(id)
 		if not row then return end
 		rows:delete(id)
+		if row.queued and not newest then
+			for i, item in ipairs(pending) do
+				if item == row then table.remove(pending, i); break end
+			end
+			if #pending == 0 then clear_pending() end
+		end
 		if newest then table.remove(order)
 		else
 			for i, key in ipairs(order) do if key == id then table.remove(order,i); break end end
@@ -30,6 +41,7 @@ fn incoming.register(rt, panels)
 		if not newest and row.shown and row.replaced then astral.ui.refresh() end
 	end
 	rt.reset[#rt.reset+1] = fn(switched)
+		clear_pending()
 		while #order > 0 do drop(order[#order], true) end
 		if switched then deleted:clear() end
 	end
@@ -203,15 +215,31 @@ fn incoming.register(rt, panels)
 		end
 		if pager then items[#items+1] = pager end
 	end
+	local fn drain()
+		local row = table.remove(pending)
+		row.queued = nil
+		cancel_drain = #pending > 0 and queue.after(0, drain) or nil
+		run(row, false)
+	end
+	local fn enqueue(row)
+		local id = tostring(row.id)
+		-- Compare decimal snowflakes without rounding them to floating point.
+		local digits = id:match("^%d+$") and #id or 0
+		row.queued = {digits = digits, id = id}
+		local i = #pending + 1
+		while i > 1 do
+			local prev = pending[i-1].queued
+			if prev.digits < digits or prev.digits == digits and prev.id <= id then break end
+			i -= 1
+		end
+		table.insert(pending, i, row)
+		cancel_drain ??= queue.after(0, drain)
+	end
 	astral.ui.insert({ id = "message.content:" }, fn(node)
 		local row = lookup(node)
 		if not row then return nil end
 		if not row.attempted and not row.edit and not row.queued then
-			row.queued = true
-			queue.after(0, fn()
-				row.queued = nil
-				if rows:peek(row.id) == row then run(row, false) end
-			end)
+			enqueue(row)
 		end
 		if row.reason and config.show_failure_reasons then return line(i18n.reason(row.reason), 12) end
 		if not row.result then return nil end

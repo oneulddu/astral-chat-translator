@@ -64,6 +64,7 @@ fn queue.acquire(job, lane)
 	end
 	lane.busy = true
 	job.release = fn()
+		job.release = nil
 		local next_job = table.remove(lane, 1)
 		if next_job then next_job() else lane.busy = false end
 	end
@@ -116,8 +117,10 @@ fn queue.new(concurrency)
 	end
 	local fn abort(job)
 		if job.interrupt then job.interrupt() end
-		-- Host cancellation drops the callback, not the worker. Keep the serial lane until completion.
-		if job.request_id and not job.release and astral.net.cancel(job.request_id) then settle(job) end
+		if job.request_id then
+			astral.net.cancel(job.request_id)
+			settle(job)
+		end
 	end
 	local fn cancel(job)
 		detach(job)
@@ -126,11 +129,13 @@ fn queue.new(concurrency)
 	end
 	local fn timeout(job, reason)
 		detach(job)
-		if job.interrupt then job.interrupt() end
+		if job.release then abort(job)
+		elseif job.interrupt then job.interrupt() end
 		notify(job, nil, reason)
 	end
 	local fn run(job)
 		local ok, value = pcall(job.work, job)
+		if job.release then job.release() end
 		if job.active then
 			detach(job)
 			if ok then notify(job, value) else notify(job, nil, value) end
@@ -182,7 +187,7 @@ fn queue.new(concurrency)
 		jobs, waiting = {}, { interactive = {}, background = {} }
 		for _, job in pairs(old) do deactivate(job) end
 		for job in pairs(physical) do
-			if job.interrupt and not job.release then job.interrupt() end
+			if job.interrupt then job.interrupt() end
 		end
 		for job in pairs(physical) do abort(job) end
 		for _, job in pairs(old) do

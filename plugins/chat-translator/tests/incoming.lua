@@ -190,7 +190,36 @@ for _, base in ipairs({100,200}) do
 		assert(card.build(node).text == "Show translation")
 	end
 end
+local visible = {
+	message("999999999999999999","older"),
+	message("1000000000000000000","middle"),
+	message("1000000000000000001","latest"),
+	message("local","draft"),
+	message("1000000000000000002","deleted"),
+}
+host.emit(astral.Event.MessagesAhead,{channel_id="1",messages=visible})
+for _, item in ipairs(visible) do
+	card.build({channel_id="1",message_id=item.id})
+end
+host.gateway(dispatch.MessageDelete,{id=visible[5].id})
+assert(#host.requests == start)
+require("lib.queue").after(0,fn() assert(#host.requests == start+1) end)
+host.advance(0)
+assert(#host.requests == start+4)
+for i, content in ipairs({"latest","middle","older","draft"}) do
+	assert(host.requests[start+i].options.url:find("&q="..content,1,true))
+end
+astral.settings.set("display","dual")
+host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={message("601","discard")}})
+card.build({channel_id="1",message_id="601"})
+host.gateway(dispatch.MessageDelete,{id="601"})
+for _, timer in pairs(host.timers) do assert(timer.at > host.now) end
+host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={message("602","reset")}})
+card.build({channel_id="1",message_id="602"})
 astral.settings.set("display","translated")
+for _, timer in pairs(host.timers) do assert(timer.at > host.now) end
+host.advance(0)
+assert(#host.requests == start+4)
 node.message_id = "32"
 local original = "ab"..("한글"):rep(180).."🦋"
 host.gateway(dispatch.MessageCreate,message("32",original))

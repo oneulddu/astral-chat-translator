@@ -66,22 +66,29 @@ end
 local fn bing(job)
 	return require("lib.providers").translate(job,{service="bing"},"hi","auto","ko")
 end
-local outcome = {}
-local fn finished(_result,err) outcome[#outcome+1] = err end
-local abandon = q.request("bing","background",bing,finished)
-local held = #host.requests
-abandon()
-host.advance(2000)
-q.request("bing","background",bing,finished)
-host.advance(13500)
-assert(host.requests[held].running and #host.requests == held and #outcome == 1 and outcome[1] == "cancelled")
-host.reply({ok=false},held)
-host.advance(249)
-assert(#host.requests == held)
-host.advance(1)
-assert(#host.requests == held+1)
-host.reply({status=503})
-assert(outcome[2] == "network" and not next(host.timers))
+q.set_concurrency(1)
+for _, mode in ipairs({"cancel","invalidate"}) do
+	local reason
+	local fn finished(_result,err) reason = err end
+	local abandon = q.request("bing","background",bing,finished)
+	if mode == "cancel" then
+		host.reply({ok=true,body='IG:"ig" data-iid="iid" params_AbusePreventionHelper=[1,"token"]'})
+	end
+	local held = #host.requests
+	assert(host.requests[held].options.method == "POST")
+	if mode == "cancel" then
+		q.request("next","background",bing,finished)
+		assert(#host.requests == held)
+		abandon()
+	else
+		q.invalidate()
+		q.request("next","background",bing,finished)
+	end
+	assert(host.cancelled[held] and reason == "cancelled")
+	assert(#host.requests == held+1 and host.requests[held+1].options.method == "POST")
+	host.reply({status=503})
+	assert(reason == "network" and not next(host.timers))
+end
 host.settings.incoming = true
 host.start()
 host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={}})
