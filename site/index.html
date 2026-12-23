@@ -3,49 +3,614 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ChatTranslator for Astral</title>
+  <title>ChatTranslator for Astral — Discord 메시지 번역 플러그인</title>
+  <meta name="description" content="Discord 메시지를 채팅창에서 바로 번역하는 Astral 플러그인. iOS·Android 지원.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='64' height='64' rx='16' fill='%234752c4'/%3E%3Crect x='8' y='9' width='32' height='27' rx='8' fill='%238f99f3'/%3E%3Cpath d='M14.500 27l5.500-11.500L25.500 27M16.500 23h7' stroke='%23fff' stroke-width='3'/%3E%3Cpath d='M32 25h16a8 8 0 0 1 8 8v11a8 8 0 0 1-4 6.900V58l-8-6H32a8 8 0 0 1-8-8V33a8 8 0 0 1 8-8z' fill='%23fff' stroke='%234752c4' stroke-width='3'/%3E%3Cpath d='M31 33h8c0 5-2.500 8.500-7.500 11M45 31.500v14M45 38h4' stroke='%234752c4' stroke-width='3'/%3E%3C/svg%3E">
   <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f5f9;
+      --surface: #fff;
+      --well: #eef0f6;
+      --line: #dcdfe9;
+      --ink: #1b1d26;
+      --muted: #565d70;
+      --accent: #4752c4;
+      --accent-hover: #3a44a8;
+      --link: #4752c4;
+      --mention: #e5e8fb;
+      --ok: #1a7a42;
+      --shadow: 0 1px 2px rgba(27, 29, 38, .05), 0 12px 32px -12px rgba(27, 29, 38, .16);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Roboto Mono", monospace;
+      --chat-green: #23A559;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; }
     body {
       margin: 0;
-      background: #f5f7fc;
-      color: #182039;
-      font: 1rem/1.6 system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      font: 1rem/1.65 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
       word-break: keep-all;
       overflow-wrap: anywhere;
     }
-    main { max-width: 34rem; margin: auto; padding: 10vh 1.25rem 3rem; }
-    h1 { margin: 0; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }
-    p { margin: .5rem 0 1.5rem; }
-    a { color: #3546b4; text-underline-offset: .2em; }
-    .add {
-      display: block;
-      padding: .9rem;
-      text-align: center;
-      color: white;
-      background: #3546b4;
-      border-radius: .8rem;
-      text-decoration: none;
-      font-weight: 650;
+    h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0; }
+    ol, ul { list-style: none; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1, h2, h3, .lead, .hint, .intro, figcaption { text-wrap: balance; }
+    h2 { font-size: clamp(1.5rem, 1.3rem + .9vw, 1.95rem); letter-spacing: -.025em; }
+    h3 { font-size: 1.05rem; letter-spacing: -.01em; }
+    a { color: var(--link); text-underline-offset: .2em; }
+    code { font-family: var(--mono); }
+    svg { display: block; flex: none; }
+    button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+    :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+
+    .stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .muted { color: var(--muted); }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
-    .add:hover { background: #26358c; }
-    dl { padding: 1.25rem; background: white; border-radius: .8rem; }
-    dt { font-weight: 600; color: #4c5670; }
-    dd { margin: .25rem 0 0; user-select: all; }
-    dd + dt { margin-top: 1rem; }
+    html:not(.js) .needs-js { display: none; }
+
+    .wrap { width: min(100% - 2.5rem, 68rem); margin-inline: auto; }
+
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .75rem; }
+    .wordmark { font-weight: 700; letter-spacing: -.02em; }
+    .tools { display: flex; gap: .5rem; }
+    .seg { display: flex; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+    .seg button, .theme {
+      min-width: 2.75rem; min-height: 2.75rem; padding: 0;
+      border: 0; border-radius: .7rem; background: none;
+      color: var(--muted); font-size: .875rem; font-weight: 650;
+    }
+    .seg button:hover, .theme:hover { color: var(--ink); }
+    .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+    .theme { display: grid; place-items: center; border: 1px solid var(--line); background: var(--surface); }
+    .moon { display: none; }
+
+    .hero { display: grid; gap: 2.5rem; padding-block: 1.5rem 0; }
+    .hero h1 { margin-top: 1.25rem; font-size: clamp(2.1rem, 1.45rem + 2.8vw, 3.35rem); line-height: 1.16; letter-spacing: -.04em; }
+    .lead { margin-top: 1rem; max-width: 34rem; font-size: 1.075rem; color: var(--muted); }
+    .cta {
+      display: flex; align-items: center; justify-content: center; gap: .6rem;
+      min-height: 3.5rem; margin-top: 1.75rem; padding: .75rem 1.75rem;
+      border-radius: 1rem; background: var(--accent); color: #fff;
+      font-size: 1.075rem; font-weight: 700; text-decoration: none;
+      box-shadow: var(--shadow); transition: background-color .15s, transform .15s;
+    }
+    .cta:hover { background: var(--accent-hover); }
+    .cta:active { transform: scale(.985); }
+    .hint { margin-top: .85rem; font-size: .925rem; color: var(--muted); }
+    .hint a { padding-block: .85rem; }
+    .pills { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
+    .pills li {
+      padding: .2rem .7rem; border: 1px solid var(--line); border-radius: 99px;
+      color: var(--muted); font-size: .825rem; font-weight: 600; white-space: nowrap;
+    }
+
+    .demo { align-self: center; min-width: 0; }
+    .chat { border: 1px solid var(--line); border-radius: 1.25rem; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+    .chat-bar { display: flex; align-items: center; justify-content: space-between; padding: .4rem .5rem .4rem 1.1rem; border-bottom: 1px solid var(--line); font-weight: 650; }
+    .chat-bar button {
+      display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0;
+      border: 0; border-radius: .75rem; background: none; color: var(--ink);
+    }
+    .chat-bar button:enabled:hover { box-shadow: inset 0 0 0 1px var(--link); }
+    .chat-bar button:disabled { cursor: default; }
+    .chat-bar button:focus-visible { outline-offset: -3px; }
+    .demo.on .state-icon { color: var(--chat-green); }
+    .msgs { display: grid; gap: 1.25rem; padding: 1.25rem 1.1rem; }
+    .msg { display: grid; grid-template-columns: 2.4rem 1fr; gap: 0 .8rem; }
+    .avatar { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: #4752c4; color: #fff; font-size: .9rem; font-weight: 700; }
+    .avatar.alt { background: #9a3b6f; }
+    .who { font-size: .925rem; font-weight: 700; line-height: 1.4; }
+    .swap { display: grid; }
+    .swap > * { grid-area: 1 / 1; }
+    .swap > [hidden] { display: block; visibility: hidden; }
+    .tag { padding: .05em .3em; border-radius: .3em; background: var(--mention); color: var(--link); font-weight: 600; }
+    .pair { font-size: .78rem; color: var(--muted); }
+    .demo:not(.on) .pair { visibility: hidden; }
+    .composer { display: flex; align-items: center; justify-content: space-between; margin: 0 1.1rem 1.1rem; padding: .6rem .75rem .6rem 1rem; border-radius: .85rem; background: var(--well); color: var(--muted); font-size: .925rem; }
+    .composer .state-icon { color: var(--ink); }
+    figcaption { margin-top: .75rem; text-align: center; font-size: .875rem; color: var(--muted); }
+
+    .block { margin-top: clamp(4rem, 3rem + 4vw, 6.5rem); scroll-margin-top: 1.5rem; }
+    .intro { margin-top: .6rem; max-width: 42rem; color: var(--muted); }
+
+    .install { display: grid; gap: 2rem; margin-top: 1.75rem; }
+    .steps { display: grid; gap: 1.6rem; align-content: start; counter-reset: step; }
+    .steps li { display: grid; grid-template-columns: 2.25rem 1fr; gap: 0 1rem; counter-increment: step; }
+    .steps li::before {
+      content: counter(step); grid-row: span 2; display: grid; place-items: center;
+      width: 2.25rem; height: 2.25rem; border-radius: 50%;
+      background: var(--mention); color: var(--link); font-weight: 750;
+    }
+    .steps h3 { padding-top: .35rem; }
+    .steps p { margin-top: .3rem; color: var(--muted); }
+    .steps b { color: var(--ink); font-weight: 650; }
+
+    .card { min-width: 0; padding: 1.25rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--surface); box-shadow: var(--shadow); scroll-margin-top: 1.5rem; }
+    .card > p { margin-top: .35rem; font-size: .95rem; color: var(--muted); }
+    .cred { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; margin-top: 1.1rem; }
+    .cred dt { font-size: .95rem; font-weight: 650; }
+    .cred dd { display: contents; }
+    .cred code {
+      order: 1; width: 100%; padding: .8rem .95rem; border: 1px solid var(--line); border-radius: .75rem;
+      background: var(--well); font-size: .9rem; line-height: 1.6; word-break: break-all;
+      -webkit-user-select: all; user-select: all;
+    }
+    .copy {
+      display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+      min-width: 6.25rem; min-height: 2.75rem; padding: 0 .9rem;
+      border: 1px solid var(--line); border-radius: .75rem; background: var(--surface);
+      font-size: .925rem; font-weight: 650; transition: border-color .15s, color .15s;
+    }
+    .copy:hover { border-color: var(--link); color: var(--link); }
+    .copy .done { display: none; }
+    .copy.copied { border-color: var(--ok); color: var(--ok); }
+    .copy.copied .done { display: block; }
+    .copy.copied .idle { display: none; }
+    .card > .status.failed { margin-top: .9rem; color: var(--ink); font-weight: 600; }
+
+    .legend { display: grid; margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--surface); }
+    .legend li { display: grid; grid-template-columns: 3rem 1fr; align-items: center; gap: 0 1rem; padding: .85rem 1.1rem; }
+    .legend li + li { border-top: 1px solid var(--line); }
+    .chip { grid-row: span 2; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .85rem; background: #111214; }
+    .legend b { align-self: end; font-weight: 650; line-height: 1.4; }
+    .legend small { align-self: start; font-size: .875rem; color: var(--muted); }
+
+    .features { display: grid; gap: 0 2.5rem; margin-top: 1.25rem; }
+    .features li { padding-block: 1.2rem; border-top: 1px solid var(--line); }
+    .features li:first-child { border-top: 0; }
+    .features p { margin-top: .35rem; color: var(--muted); }
+    .features code, .steps code { padding: .1em .35em; border-radius: .35em; background: var(--well); color: var(--ink); font-size: .9em; }
+    .features h3 code { padding: 0; background: none; font-size: 1em; }
+    .steps code { display: inline-block; }
+    kbd { display: inline-block; padding: 0 .45em; font-family: inherit; letter-spacing: .06em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: .4em; background: var(--surface); color: var(--ink); font-size: .875em; line-height: 1.6; white-space: nowrap; }
+
+    .privacy { display: grid; gap: 1.25rem; }
+    .privacy ul { display: grid; gap: 1rem; }
+    .privacy li { display: grid; grid-template-columns: 1.25rem 1fr; gap: .8rem; color: var(--muted); }
+    .privacy li svg { margin-top: .2rem; color: var(--ok); }
+    .privacy b { color: var(--ink); font-weight: 650; }
+
+    footer { margin-top: clamp(4rem, 3rem + 4vw, 6.5rem); border-top: 1px solid var(--line); }
+    footer .wrap { display: grid; gap: .5rem; padding-block: 1.25rem 2.5rem; font-size: .925rem; }
+    .links { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+    .links a { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; font-weight: 650; }
+
+    @media (min-width: 40rem) {
+      .cta { display: inline-flex; }
+      .card { padding: 1.6rem; }
+      .features { grid-template-columns: 1fr 1fr; }
+      .features li:nth-child(2) { border-top: 0; }
+    }
+    @media (min-width: 60rem) {
+      .hero { grid-template-columns: 1.1fr .9fr; gap: 4rem; padding-block: 2.5rem 0; }
+      .install { grid-template-columns: .8fr 1.2fr; gap: 3rem; }
+      .legend { grid-template-columns: repeat(5, 1fr); }
+      .legend li { grid-template-columns: 1fr; align-content: start; gap: .2rem; padding: 1.35rem 1.2rem; }
+      .legend li + li { border-top: 0; border-left: 1px solid var(--line); }
+      .legend .chip { grid-row: auto; margin-bottom: .6rem; }
+      .features { grid-template-columns: repeat(3, 1fr); }
+      .features li:nth-child(3) { border-top: 0; }
+      .privacy { grid-template-columns: .8fr 1.2fr; gap: 4rem; }
+      footer .wrap { grid-template-columns: auto 1fr; align-items: center; gap: 2rem; }
+      footer p { text-align: right; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+      .cta:active { transform: none; }
+    }
   </style>
+  <style id="dark-theme" media="(prefers-color-scheme: dark)">
+    :root {
+      color-scheme: dark;
+      --bg: #111216;
+      --surface: #1b1d23;
+      --well: #121318;
+      --line: #30333d;
+      --ink: #eceef4;
+      --muted: #a9afbf;
+      --accent: #5865f2;
+      --accent-hover: #4752c4;
+      --link: #aab4ff;
+      --mention: #2b3056;
+      --ok: #5ed08d;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 16px 40px -16px rgba(0, 0, 0, .6);
+    }
+    .sun { display: none; }
+    .moon { display: block; }
+  </style>
+  <script>
+    const THEME_KEY = 'chat-translator:theme';
+    const LANG_KEY = 'chat-translator:lang';
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    // Storage access throws when the browser blocks site data.
+    const load = key => { try { return localStorage.getItem(key); } catch { return null; } };
+    const save = (key, value) => {
+      try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { }
+    };
+    const setTheme = theme => {
+      document.getElementById('dark-theme').media =
+        theme === 'dark' ? 'all' : theme === 'light' ? 'not all' : systemDark.media;
+    };
+    document.documentElement.classList.add('js');
+    setTheme(load(THEME_KEY));
+  </script>
 </head>
 <body>
-  <main>
-    <h1 lang="en">ChatTranslator</h1>
-    <p>Discord 메시지 번역 플러그인 · <span lang="en">Discord translation for Astral</span></p>
-    <a class="add" href="astral://repo/add?url=https%3A%2F%2Foneulddu.github.io%2Fastral-chat-translator%2Findex.toml&amp;key=bp4Ch%2Bi8DzIKvlelhee%2FuBwxo76CYYfpZoqtWMAfjtY%3D&amp;name=ChatTranslator">Astral에 저장소 추가 · <span lang="en">Add to Astral</span></a>
-    <dl>
-      <dt>카탈로그 주소 · <span lang="en">Catalog URL</span></dt>
-      <dd><code>https://oneulddu.github.io/astral-chat-translator/index.toml</code></dd>
-      <dt>Ed25519 공개 키 · <span lang="en">Ed25519 public key</span></dt>
-      <dd><code>bp4Ch+i8DzIKvlelhee/uBwxo76CYYfpZoqtWMAfjtY=</code></dd>
-    </dl>
-    <a href="https://github.com/oneulddu/astral-chat-translator">소스 코드 · <span lang="en">GitHub</span></a>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5.500h10M8 3v2.500M11 5.500c-.8 3.700-3.400 6.700-7.500 8.500M5.300 8.700c1.100 2.300 3.100 4.200 5.700 5.100M12.500 21l4-10 4 10M13.900 17.500h5.200"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M5.500 15A1.500 1.500 0 0 1 4 13.500v-7A2.500 2.500 0 0 1 6.500 4h7A1.500 1.500 0 0 1 15 5.500"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  </svg>
+
+  <header class="wrap top">
+    <span class="wordmark" lang="en">ChatTranslator</span>
+    <div class="tools needs-js">
+      <div class="seg" role="group" aria-label="언어 / Language">
+        <button type="button" data-lang="ko" lang="ko" aria-pressed="true">KO<span class="sr-only"> 한국어</span></button>
+        <button type="button" data-lang="en" lang="en" aria-pressed="false">EN<span class="sr-only"> English</span></button>
+      </div>
+      <button type="button" class="theme" id="theme" aria-pressed="false">
+        <svg class="stroke sun" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></svg>
+        <svg class="stroke moon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg>
+        <span class="sr-only" data-i18n="darkTheme">어두운 테마</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect width="64" height="64" rx="16" fill="#4752c4"/>
+          <rect x="8" y="9" width="32" height="27" rx="8" fill="#8f99f3"/>
+          <path d="M14.500 27l5.500-11.500L25.500 27M16.500 23h7" stroke="#fff" stroke-width="3"/>
+          <path d="M32 25h16a8 8 0 0 1 8 8v11a8 8 0 0 1-4 6.900V58l-8-6H32a8 8 0 0 1-8-8V33a8 8 0 0 1 8-8z" fill="#fff" stroke="#4752c4" stroke-width="3"/>
+          <path d="M31 33h8c0 5-2.500 8.500-7.500 11M45 31.500v14M45 38h4" stroke="#4752c4" stroke-width="3"/>
+        </svg>
+        <h1 id="hero-title" data-i18n="heroTitle">Discord 메시지를 채팅창에서 바로 번역</h1>
+        <p class="lead" data-i18n="heroLead">ChatTranslator는 받은 메시지와 보낼 메시지를 대화 흐름 그대로 번역하는 Astral 플러그인입니다.</p>
+        <a class="cta" href="astral://repo/add?url=https%3A%2F%2Foneulddu.github.io%2Fastral-chat-translator%2Findex.toml&amp;key=bp4Ch%2Bi8DzIKvlelhee%2FuBwxo76CYYfpZoqtWMAfjtY%3D&amp;name=ChatTranslator">
+          <svg class="stroke" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></svg>
+          <span data-i18n="cta">Astral에 저장소 추가</span>
+        </a>
+        <p class="hint" data-i18n="ctaHint">Astral이 설치된 iOS·Android 기기에서 눌러 주세요. 링크가 열리지 않으면 <a href="#manual">직접 추가</a>할 수 있습니다.</p>
+        <ul class="pills" lang="en">
+          <li>Astral API 0.2.0+</li>
+          <li>iOS &amp; Android</li>
+          <li>Ed25519</li>
+        </ul>
+      </div>
+
+      <figure class="demo on" id="demo">
+        <div class="chat">
+          <div class="chat-bar">
+            <span lang="en"># game-night</span>
+            <button type="button" id="demo-toggle" aria-pressed="true" disabled>
+              <svg class="stroke state-icon" width="24" height="24" aria-hidden="true"><use href="#i-lang"/></svg>
+              <span class="sr-only" data-i18n="demoToggle">받은 메시지 번역</span>
+            </button>
+          </div>
+          <div class="msgs">
+            <div class="msg">
+              <span class="avatar" aria-hidden="true">N</span>
+              <div>
+                <p class="who" lang="en">nova</p>
+                <div class="swap">
+                  <p data-text="ko" lang="ko"><span class="tag">@mina</span> 오늘 밤에도 할 거지? 🎮 <strong>9시</strong>에 시작해!</p>
+                  <p data-text="en" lang="en" hidden><span class="tag">@mina</span> still up for tonight? 🎮 We start at <strong>9</strong>!</p>
+                </div>
+                <p class="pair" data-i18n="demoPair">영어 → 한국어</p>
+              </div>
+            </div>
+            <div class="msg">
+              <span class="avatar alt" aria-hidden="true">J</span>
+              <div>
+                <p class="who" lang="en">jules</p>
+                <div class="swap">
+                  <p data-text="ko" lang="ko">조금 늦을 것 같아. 규칙은 <span class="tag">#rules</span>에 있어 👀</p>
+                  <p data-text="en" lang="en" hidden>I might be a bit late. The rules are in <span class="tag">#rules</span> 👀</p>
+                </div>
+                <p class="pair" data-i18n="demoPair">영어 → 한국어</p>
+              </div>
+            </div>
+          </div>
+          <div class="composer" aria-hidden="true">
+            <span data-i18n="demoComposer">메시지 보내기</span>
+            <svg class="stroke state-icon" width="22" height="22"><use href="#i-lang"/></svg>
+          </div>
+        </div>
+        <figcaption class="needs-js" data-i18n="demoCaption">예시 화면입니다. 위쪽 아이콘을 누르면 원문이 보입니다.</figcaption>
+      </figure>
+    </section>
+
+    <section class="block" id="install" aria-labelledby="install-title">
+      <h2 id="install-title" data-i18n="installTitle">설치 방법</h2>
+      <div class="install">
+        <ol class="steps">
+          <li>
+            <h3 data-i18n="step1Title">저장소 추가</h3>
+            <p data-i18n="step1Text"><b>Astral에 저장소 추가</b>를 누르세요. 직접 입력하려면 Astral 설정 → Marketplace → Repositories를 여세요.</p>
+          </li>
+          <li>
+            <h3 data-i18n="step2Title">공개 키 확인</h3>
+            <p data-i18n="step2Text">Astral에 표시된 카탈로그 주소와 Ed25519 공개 키가 이 페이지의 값과 같은지 확인한 뒤 추가하세요.</p>
+          </li>
+          <li>
+            <h3 data-i18n="step3Title">ChatTranslator 설치</h3>
+            <p data-i18n="step3Text">Marketplace에서 <b>ChatTranslator</b>를 찾아 설치하세요. 플러그인 ID는 <code>oneulffu.chat-translator</code>입니다.</p>
+          </li>
+        </ol>
+
+        <div class="card" id="manual">
+          <h3 data-i18n="manualTitle">저장소 정보</h3>
+          <p data-i18n="manualText">직접 추가하거나 공개 키를 대조할 때 사용하세요.</p>
+          <dl>
+            <div class="cred">
+              <dt id="url-label" data-i18n="urlLabel">카탈로그 주소</dt>
+              <dd>
+                <code id="catalog-url">https://oneulddu.github.io/astral-chat-translator/index.toml</code>
+                <button type="button" class="copy needs-js" data-copy="catalog-url" data-message="copiedUrl" aria-labelledby="url-label url-copy">
+                  <svg class="stroke idle" width="18" height="18" aria-hidden="true"><use href="#i-copy"/></svg>
+                  <svg class="stroke done" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span id="url-copy" data-i18n="copy">복사</span>
+                </button>
+              </dd>
+            </div>
+            <div class="cred">
+              <dt id="key-label" data-i18n="keyLabel">Ed25519 공개 키</dt>
+              <dd>
+                <code id="public-key">bp4Ch+i8DzIKvlelhee/uBwxo76CYYfpZoqtWMAfjtY=</code>
+                <button type="button" class="copy needs-js" data-copy="public-key" data-message="copiedKey" aria-labelledby="key-label key-copy">
+                  <svg class="stroke idle" width="18" height="18" aria-hidden="true"><use href="#i-copy"/></svg>
+                  <svg class="stroke done" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span id="key-copy" data-i18n="copy">복사</span>
+                </button>
+              </dd>
+            </div>
+          </dl>
+          <p class="status sr-only" id="copy-status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="legend-title">
+      <h2 id="legend-title" data-i18n="legendTitle">아이콘 색으로 보는 번역 상태</h2>
+      <p class="intro" data-i18n="legendText">채널 상단 아이콘은 받은 메시지 자동 번역을 켜고 끄며, 입력창 아이콘은 빠른 설정을 엽니다. 두 아이콘의 색은 같은 상태를 나타냅니다.</p>
+      <ul class="legend">
+        <li>
+          <span class="chip" style="color:#dbdee1"><svg class="stroke" width="26" height="26" aria-hidden="true"><use href="#i-lang"/></svg></span>
+          <b data-i18n="offName">꺼짐</b>
+          <small data-i18n="offColor">기본 글자색</small>
+        </li>
+        <li>
+          <span class="chip" style="color:#23A559"><svg class="stroke" width="26" height="26" aria-hidden="true"><use href="#i-lang"/></svg></span>
+          <b data-i18n="inName">수신 자동 번역</b>
+          <small data-i18n="inColor">초록색</small>
+        </li>
+        <li>
+          <span class="chip" style="color:#38BDF8"><svg class="stroke" width="26" height="26" aria-hidden="true"><use href="#i-lang"/></svg></span>
+          <b data-i18n="outName">발신 자동 번역</b>
+          <small data-i18n="outColor">하늘색</small>
+        </li>
+        <li>
+          <span class="chip" style="color:#A855F7"><svg class="stroke" width="26" height="26" aria-hidden="true"><use href="#i-lang"/></svg></span>
+          <b data-i18n="bothName">수신·발신 모두</b>
+          <small data-i18n="bothColor">보라색</small>
+        </li>
+        <li>
+          <span class="chip" style="color:#F0B232"><svg class="stroke" width="26" height="26" aria-hidden="true"><use href="#i-lang"/></svg></span>
+          <b data-i18n="onceName">다음 메시지 한 번만 (1×)</b>
+          <small data-i18n="onceColor">금색</small>
+        </li>
+      </ul>
+    </section>
+
+    <section class="block" aria-labelledby="features-title">
+      <h2 id="features-title" data-i18n="featuresTitle">주요 기능</h2>
+      <ul class="features">
+        <li>
+          <h3 data-i18n="f1Title">번역 서비스 4종</h3>
+          <p data-i18n="f1Text">Google Translate와 Bing Translator는 API 키가 필요 없습니다. DeepL Free/Pro와 Azure Translator는 본인의 API 키로 사용합니다.</p>
+        </li>
+        <li>
+          <h3 data-i18n="f2Title">채널·서버별 설정</h3>
+          <p data-i18n="f2Text">언어와 자동 번역을 채널, 서버, 전역 단위로 정합니다. 더 좁은 범위의 설정이 먼저 적용됩니다.</p>
+        </li>
+        <li>
+          <h3 data-i18n="f3Title">서식을 유지하는 번역</h3>
+          <p data-i18n="f3Text">메시지가 있던 자리에 번역문을 표시하고 멘션, 이모지, 링크, 서식을 유지합니다.</p>
+        </li>
+        <li>
+          <h3 data-i18n="f4Title">보내기 전 미리보기</h3>
+          <p data-i18n="f4Text">원문과 번역문을 비교한 뒤 보낼 내용을 고릅니다.</p>
+        </li>
+        <li>
+          <h3 data-i18n="f5Title"><code>/ct</code> 명령어</h3>
+          <p data-i18n="f5Text">번역 상태와 언어를 확인하고, 번역문을 미리 본 뒤 보냅니다.</p>
+        </li>
+        <li>
+          <h3 data-i18n="f6Title">iOS 키보드 단축키</h3>
+          <p data-i18n="f6Text"><kbd>⌘⇧T</kbd> 수신 번역 켜기/끄기<br><kbd>⌘⌥T</kbd> 다음 메시지만 번역 (1×)</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="block privacy" aria-labelledby="privacy-title">
+      <div>
+        <h2 id="privacy-title" data-i18n="privacyTitle">개인정보</h2>
+        <p class="intro" data-i18n="privacyText">번역하려면 메시지 내용을 외부 번역 서비스로 보내야 합니다. 무엇이 어디로 가는지 확인하세요.</p>
+      </div>
+      <ul>
+        <li><svg class="stroke" width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg><p data-i18n="p1"><b>자동 번역은 기본적으로 꺼져 있습니다.</b> 수신과 발신을 각각 직접 켜야 합니다.</p></li>
+        <li><svg class="stroke" width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg><p data-i18n="p2"><b>메시지는 선택한 번역 서비스로만 전송됩니다.</b> 서식, 멘션, 코드는 자리표시자로 바꿔 보냅니다. DeepL 한도 초과 시 Google로 대체하는 기능은 직접 허용한 경우에만 동작합니다.</p></li>
+        <li><svg class="stroke" width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg><p data-i18n="p3"><b>API 키는 기기의 보안 저장소에 보관합니다.</b> iOS Keychain 또는 Android Keystore를 사용하며 설정 내보내기에 포함하지 않습니다.</p></li>
+        <li><svg class="stroke" width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg><p data-i18n="p4"><b>민감한 대화는 제외할 수 있습니다.</b> 사용자, 채널, 서버를 무시 목록에 추가하세요.</p></li>
+      </ul>
+    </section>
   </main>
+
+  <footer>
+    <div class="wrap">
+      <nav class="links" aria-label="GitHub">
+        <a href="https://github.com/oneulddu/astral-chat-translator" data-i18n="source">GitHub 소스 코드</a>
+        <a href="https://github.com/oneulddu/astral-chat-translator/releases" data-i18n="releases">릴리스</a>
+      </nav>
+      <p class="muted" data-i18n="legal">GPL-3.0-or-later. Discord 및 Astral과 관련 없는 비공식 플러그인입니다.</p>
+    </div>
+  </footer>
+
+  <script>
+    const text = {
+      ko: {
+        title: document.title,
+        copied: '복사됨',
+        copiedUrl: '카탈로그 주소를 복사했습니다.',
+        copiedKey: '공개 키를 복사했습니다.',
+        copyFailed: '자동으로 복사하지 못해 텍스트를 선택해 두었습니다. 직접 복사해 주세요.'
+      },
+      en: {
+        title: 'ChatTranslator for Astral — Discord message translation plugin',
+        copied: 'Copied',
+        copiedUrl: 'Catalog URL copied.',
+        copiedKey: 'Public key copied.',
+        copyFailed: 'Automatic copy was blocked. The text is selected, so you can copy it yourself.',
+        darkTheme: 'Dark theme',
+        heroTitle: 'Translate Discord chats in place',
+        heroLead: 'ChatTranslator is an Astral plugin that translates the messages you receive and send, without leaving the conversation.',
+        cta: 'Add repository to Astral',
+        ctaHint: 'Tap this on an iOS or Android device with Astral installed. If the link doesn’t open, you can <a href="#manual">add it manually</a>.',
+        demoToggle: 'Translate received messages',
+        demoPair: 'Korean → English',
+        demoComposer: 'Send a message',
+        demoCaption: 'Example chat. Tap the icon at the top to see the original.',
+        installTitle: 'How to install',
+        step1Title: 'Add the repository',
+        step1Text: 'Tap <b>Add repository to Astral</b>. To enter it yourself, open Astral Settings → Marketplace → Repositories.',
+        step2Title: 'Verify the public key',
+        step2Text: 'Check that the catalog URL and Ed25519 public key shown in Astral match the values on this page, then add the repository.',
+        step3Title: 'Install ChatTranslator',
+        step3Text: 'Find <b>ChatTranslator</b> in Marketplace and install it. The plugin ID is <code>oneulffu.chat-translator</code>.',
+        manualTitle: 'Repository details',
+        manualText: 'Use these to add the repository manually or check the public key.',
+        urlLabel: 'Catalog URL',
+        keyLabel: 'Ed25519 public key',
+        copy: 'Copy',
+        legendTitle: 'Icon colors show what’s being translated',
+        legendText: 'The icon at the top of a channel turns incoming auto-translate on or off. The one in the message box opens quick settings. Both icons use the same colors.',
+        offName: 'Off',
+        offColor: 'Default text color',
+        inName: 'Incoming auto‑translate',
+        inColor: 'Green',
+        outName: 'Outgoing auto‑translate',
+        outColor: 'Sky blue',
+        bothName: 'Incoming and outgoing',
+        bothColor: 'Purple',
+        onceName: 'Next message only (1×)',
+        onceColor: 'Gold',
+        featuresTitle: 'Features',
+        f1Title: 'Four translation services',
+        f1Text: 'Google Translate and Bing Translator need no API key. DeepL Free/Pro and Azure Translator use your own key.',
+        f2Title: 'Per-channel and per-server settings',
+        f2Text: 'Set languages and auto-translate for a channel, a server or everywhere. The narrower setting wins.',
+        f3Title: 'Formatting stays intact',
+        f3Text: 'Translations appear in place of the message and keep its mentions, emoji, links and formatting.',
+        f4Title: 'Preview before sending',
+        f4Text: 'Compare the original and the translation, then choose which one to send.',
+        f5Title: '<code>/ct</code> command',
+        f5Text: 'Check translation status and languages, or translate a message and preview it before sending.',
+        f6Title: 'iOS keyboard shortcuts',
+        f6Text: '<kbd>⌘⇧T</kbd> Incoming translation on/off<br><kbd>⌘⌥T</kbd> Translate next message only (1×)',
+        privacyTitle: 'Privacy',
+        privacyText: 'Translating a message means sending its text to an outside service. Here is what goes where.',
+        p1: '<b>Auto-translate is off by default.</b> You turn on incoming and outgoing translation separately.',
+        p2: '<b>Messages go only to the translation service you choose.</b> Formatting, mentions and code are replaced with placeholders first. Falling back to Google when DeepL reaches its limit works only if you allow it.',
+        p3: '<b>API keys stay in your device’s secure storage.</b> They are kept in iOS Keychain or Android Keystore and left out of settings exports.',
+        p4: '<b>You can exclude sensitive conversations.</b> Add users, channels or servers to the ignore list.',
+        source: 'Source on GitHub',
+        releases: 'Releases',
+        legal: 'GPL-3.0-or-later. Unofficial plugin, not affiliated with Discord or Astral.'
+      }
+    };
+    const root = document.documentElement;
+    const translated = document.querySelectorAll('[data-i18n]');
+    for (const el of translated) text.ko[el.dataset.i18n] = el.innerHTML;
+
+    const demo = document.getElementById('demo');
+    const demoToggle = document.getElementById('demo-toggle');
+    const renderDemo = () => {
+      const on = demo.classList.contains('on');
+      demoToggle.setAttribute('aria-pressed', on);
+      for (const el of demo.querySelectorAll('[data-text]')) el.hidden = (el.dataset.text === root.lang) !== on;
+    };
+    demoToggle.disabled = false;
+    demoToggle.addEventListener('click', () => { demo.classList.toggle('on'); renderDemo(); });
+
+    const langButtons = document.querySelectorAll('[data-lang]');
+    const setLang = lang => {
+      root.lang = lang;
+      document.title = text[lang].title;
+      for (const el of translated) el.innerHTML = text[lang][el.dataset.i18n];
+      for (const button of langButtons) button.setAttribute('aria-pressed', button.dataset.lang === lang);
+      renderDemo();
+    };
+    for (const button of langButtons) button.addEventListener('click', () => {
+      setLang(button.dataset.lang);
+      status.textContent = '';
+      save(LANG_KEY, button.dataset.lang);
+    });
+    setLang(load(LANG_KEY) || (navigator.language.startsWith('en') ? 'en' : 'ko'));
+
+    const themeButton = document.getElementById('theme');
+    const isDark = () => getComputedStyle(root).colorScheme === 'dark';
+    const renderTheme = () => themeButton.setAttribute('aria-pressed', isDark());
+    themeButton.addEventListener('click', () => {
+      const next = isDark() ? 'light' : 'dark';
+      // Matching the system again returns to following it.
+      const override = (next === 'dark') === systemDark.matches ? null : next;
+      setTheme(override);
+      save(THEME_KEY, override);
+      renderTheme();
+    });
+    systemDark.addEventListener('change', renderTheme);
+    renderTheme();
+
+    const status = document.getElementById('copy-status');
+    const selectAndCopy = el => {
+      getSelection().selectAllChildren(el);
+      return document.execCommand('copy');
+    };
+    for (const button of document.querySelectorAll('[data-copy]')) {
+      const label = button.querySelector('[data-i18n]');
+      let timer;
+      button.addEventListener('click', async () => {
+        const source = document.getElementById(button.dataset.copy);
+        let ok = true;
+        try {
+          await navigator.clipboard.writeText(source.textContent);
+        } catch {
+          ok = selectAndCopy(source);
+        }
+        status.classList.toggle('sr-only', ok);
+        status.classList.toggle('failed', !ok);
+        status.textContent = text[root.lang][ok ? button.dataset.message : 'copyFailed'];
+        if (!ok) return;
+        button.classList.add('copied');
+        label.textContent = text[root.lang].copied;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          button.classList.remove('copied');
+          label.textContent = text[root.lang].copy;
+        }, 2000);
+      });
+    }
+  </script>
 </body>
 </html>
