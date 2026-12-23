@@ -48,43 +48,108 @@ local fn style_key(style, link)
 	return link and link .. style or style
 end
 
-local fn align(source, original)
-	local styles, tokens, index = {}, {}, 1
-	local fn prose(value, style, hidden, link)
-		local first, offset = original[index], 1
-		while offset <= #value do
-			local span = original[index]
-			if not span or not span.text or span.text == "" or span.link != first.link then return false end
-			if span.link and not link then return false end
-			if value:sub(offset,offset+#span.text-1) != span.text then return false end
-			offset += #span.text
-			index += 1
+local fn shared_color(original, first, last)
+	local color
+	for i=first,last do
+		local span = original[i]
+		if not span._raw then
+			if not span.color or color and span.color != color then return nil end
+			color = span.color
 		end
-		if not hidden then styles[style_key(style, link)] = first end
+	end
+	return color
+end
+
+local fn collect(steps, original, first)
+	local styles, tokens, index = {}, {}, first
+	for _, step in ipairs(steps) do
+		if step.style then
+			if not step.hidden then styles[style_key(step.style, step.link)] = original[index] end
+		else
+			local ranges = tokens[step.value] or {next=1}
+			ranges[#ranges+1] = {index, step.after-1, hidden=step.hidden}
+			tokens[step.value] = ranges
+		end
+		index = step.after
+	end
+	return styles, tokens, first, index-1
+end
+
+-- Reserve the rest of the transform budget for layout, collection and projection.
+local MAX_STEP_CHECKS <const> = 2 * MAX_SPANS
+
+local fn align(source, original)
+	local count = #original
+	if count == 0 or count > MAX_SPANS then return end
+	local chunks, prefix, starting, limit, prev_jump = {}, {}, {}, {}, {}
+	local bytes, prev_link = 0, nil
+	for i=1,count do
+		local span = original[i]
+		local value, link = span.text or "", span.link
+		chunks[i] = value
+		prev_jump[i] = link and link == prev_link and prev_jump[i-1] or i-1
+		if value == "" then
+			limit[i] = i+1
+		else
+			starting[bytes] = i
+			limit[i] = link == prev_link and limit[i-1] or i
+			bytes += #value
+		end
+		prefix[i], prev_link = bytes, link
+	end
+	prev_jump[count+1] = count
+	local body = table.concat(chunks)
+	local steps, minimum_bytes = {}, 0
+	local fn prose(value, style, hidden, link)
+		minimum_bytes += #value
+		if minimum_bytes > bytes or not body:find(value, 1, true) then return false end
+		steps[#steps+1] = {value=value, style=style, hidden=hidden, link=link}
 		return true
 	end
 	local fn native(value, hidden)
-		local first = original[index]
-		if not first then return false end
-		local start = index
-		index += 1
-		while first.link and original[index]?.link == first.link do index += 1 end
-		local ranges = tokens[value] or {next=1}
-		ranges[#ranges+1] = {start, index-1, hidden=hidden}
-		tokens[value] = ranges
+		steps[#steps+1] = {value=value, hidden=hidden}
 		return true
 	end
-	if not walk(source, prose, native) or index != #original+1 then return end
-	return styles, tokens
+	if not walk(source, prose, native) or #steps == 0 then return end
+	-- Earlier revisions can contain the same text as the current message.
+	local checks = MAX_STEP_CHECKS
+	for finish=count,#steps,-1 do
+		if prefix[finish] < minimum_bytes then break end
+		if prev_jump[finish+1] != finish then continue end
+		local index = finish
+		for j=#steps,1,-1 do
+			if checks == 0 then return end
+			checks -= 1
+			local step = steps[j]
+			step.after = index+1
+			if step.style then
+				local offset = prefix[index]-#step.value
+				local first = starting[offset]
+				if not first or first < limit[index] or original[index].link and not step.link then break end
+				if body:find(step.value, offset+1, true) != offset+1 then break end
+				index = first-1
+			else
+				if prev_jump[index+1] != index then break end
+				index = prev_jump[index]
+			end
+			if index < j-1 then break end
+			if j == 1 and prev_jump[index+1] == index then return collect(steps, original, index+1) end
+		end
+	end
 end
 
-local fn project(translated, original, styles, tokens)
+local fn project(translated, original, styles, tokens, first, last)
 	local result = {}
+	local color
+	if original then
+		table.move(original, 1, first-1, 1, result)
+		color = shared_color(original, first, last)
+	end
 	local fn mask()
-		result[#result+1] = {text="▰▰▰"}
+		result[#result+1] = {text="▰▰▰", color=color}
 	end
 	local fn styled(value, style, template)
-		local span = {}
+		local span = {color=color}
 		if template then
 			for key, field in pairs(template) do span[key] = field end
 		end
@@ -116,7 +181,17 @@ local fn project(translated, original, styles, tokens)
 		end
 		return true
 	end
-	if walk(translated, append, reuse, mask) then return result end
+	if not walk(translated, append, reuse, mask) then return end
+	if original then table.move(original, last+1, #original, #result+1, result) end
+	return result
+end
+
+local fn fits(result)
+	if #result > MAX_SPANS then return false end
+	for _, span in ipairs(result) do
+		if span.text and #span.text > SPAN_BYTES then return false end
+	end
+	return true
 end
 
 local fn plain(value)
@@ -128,22 +203,15 @@ end
 fn spans.render(row, original)
 	local view, collapsed = row.view, row.long and not row.expanded
 	local value = collapsed and view.short or view.full
-	if not view.translated then return plain(value) end
-	local translated = runs_of(row.result.text, view.translated, collapsed and view.stop)
-	local styles, tokens = align(runs_of(row.content, view.source), original)
+	local translated = view.translated and runs_of(row.result.text, view.translated, collapsed and view.stop) or {value}
+	local styles, tokens, first, last = align(runs_of(row.content, view.source), original)
 	if styles then
-		local rendered = project(translated, original, styles, tokens)
-		if rendered and #rendered <= MAX_SPANS then
-			local valid = true
-			for _, span in ipairs(rendered) do
-				if span.text and #span.text > SPAN_BYTES then valid = false; break end
-			end
-			if valid then return rendered end
-		end
+		local rendered = project(translated, original, styles, tokens, first, last)
+		if rendered and fits(rendered) then return rendered end
 	end
 	-- No raw-token offsets are exposed. Never attach an uncertain link to translated prose.
 	local result = project(translated)
-	if #result <= MAX_SPANS then return result end
+	if fits(result) then return result end
 	local chunks = {}
 	for i, span in ipairs(result) do chunks[i] = span.text end
 	return plain(table.concat(chunks))

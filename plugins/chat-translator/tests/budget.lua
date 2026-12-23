@@ -20,6 +20,18 @@ local fn cold()
 	if meter then astral.json.encode, astral.json.decode = meter.encode, meter.decode end
 	return host
 end
+local fn rich_reply(client, measured)
+	local request = 1
+	while client.requests[request] do
+		local encoded = assert(client.requests[request].options.url:match("&q=(.+)$"))
+		local chunk = encoded:gsub("%%(%x%x)",fn(hex) return string.char(tonumber(hex,16)) end)
+		local translated = chunk:gsub("Hello","안녕")
+		if measured then measure("rich reply "..request,client.google,translated)
+		else client.google(translated) end
+		request += 1
+	end
+	client.requests = {}
+end
 local fn retained_rows()
 	local client = cold()
 	client.settings.incoming, client.settings.show_original = true, true
@@ -33,16 +45,7 @@ local fn retained_rows()
 		if i == 1 then measure("rich submission",client.gateway,astral.DispatchType.MessageCreate,record)
 		else client.gateway(astral.DispatchType.MessageCreate,record) end
 		assert(#client.requests > 0)
-		local request = 1
-		while client.requests[request] do
-			local encoded = assert(client.requests[request].options.url:match("&q=(.+)$"))
-			local chunk = encoded:gsub("%%(%x%x)",fn(hex) return string.char(tonumber(hex,16)) end)
-			local translated = chunk:gsub("Hello","안녕")
-			if i == 1 then measure("rich reply "..request,client.google,translated)
-			else client.google(translated) end
-			request += 1
-		end
-		client.requests = {}
+		rich_reply(client,i == 1)
 		if i % 64 == 0 then
 			collectgarbage()
 			peak_kib = math.max(peak_kib,collectgarbage("count"))
@@ -69,6 +72,138 @@ local fn retained_rows()
 	astral.on_stop()
 end
 retained_rows()
+local fn repeated_rows()
+	local client = cold()
+	client.settings.incoming, client.settings.collapse_at = true, 0
+	client.start()
+	client.emit(astral.Event.MessagesAhead,{channel_id="1",messages={}})
+	local node = {channel_id="1",message_id="1"}
+	client.gateway(astral.DispatchType.MessageCreate,{id="1",channel_id="1",author={id="2"},content=("**Hello** "):rep(100)})
+	local original = {}
+	for i=1,100 do
+		original[2*i-1], original[2*i] = {text="Hello",bold=true,color=73}, {text=" ",color=73}
+	end
+	rich_reply(client,false)
+	local bare = measure("repeated transform",client.transform,original,node)
+	assert(#bare == 200 and bare[1].text == "안녕" and bare[199].bold and bare[199].color == 73)
+	local prefix, suffix = {text="Hello",strike=true}, {text="status"}
+	table.insert(original,1,prefix)
+	original[202] = suffix
+	local decorated = measure("decorated repeated transform",client.transform,original,node)
+	assert(#decorated == 202 and decorated[1] == prefix and decorated[202] == suffix)
+	assert(decorated[2].text == "안녕" and decorated[200].bold and decorated[200].color == 73)
+	original[201] = {text="!"}
+	table.move(original,2,201,203,original)
+	local mismatch = measure("repeated markup mismatch",client.transform,original,node)
+	assert(#mismatch == 200 and mismatch[1].text == "안녕" and mismatch[1].bold and not mismatch[1].color)
+
+	node.message_id = "2"
+	client.gateway(astral.DispatchType.MessageCreate,{id="2",channel_id="1",author={id="2"},content=("Hello😊"):rep(150)})
+	rich_reply(client,false)
+	local split = {}
+	for i=1,150 do
+		split[2*i-1], split[2*i] = {text="Hello",color=31}, {text="😊",color=31}
+	end
+	local translated = ("안녕😊"):rep(150)
+	bare = measure("split prose",client.transform,split,node)
+	assert(#bare == 1 and bare[1].text == translated and bare[1].color == 31)
+	table.insert(split,1,prefix)
+	split[302] = suffix
+	decorated = measure("decorated split prose",client.transform,split,node)
+	assert(#decorated == 3 and decorated[1] == prefix and decorated[3] == suffix)
+	assert(decorated[2].text == translated and decorated[2].color == 31)
+	split[301] = {text="!"}
+	mismatch = measure("split prose mismatch",client.transform,split,node)
+	assert(#mismatch == 1 and mismatch[1].text == translated and not mismatch[1].color)
+	astral.on_stop()
+end
+repeated_rows()
+local fn mixed_rows()
+	local spans, text = require("lib.spans"), require("lib.text")
+	local fn row(source, translated)
+		return {content=source,result={text=translated},view={
+			source=text.prepare(source).layout(),translated=text.prepare(translated).layout(),full=translated}}
+	end
+	local source, translated = ("Hello😊"):rep(150), ("안녕😊"):rep(150)
+	local trailing = row(source.." <@1>",translated.." <@1>")
+	local mention, split = {text="@Alice",link="0"}, {}
+	for i=1,150 do
+		split[2*i-1], split[2*i] = {text="Hello",color=31}, {text="😊",color=31}
+	end
+	split[301] = mention
+	local fn missing_space(name)
+		local shown = measure(name,spans.render,trailing,split)
+		assert(#shown == 2 and shown[1].text == translated.." " and shown[2].text == "<@1>" and not shown[2].link)
+	end
+	missing_space("split before mention without separator")
+	local history, deleted = {text="Hello",strike=true}, {text="deleted"}
+	table.insert(split,1,history)
+	split[303] = deleted
+	missing_space("decorated split before mention without separator")
+	table.insert(split,302,{text=" "})
+	local shown = measure("decorated split before mention",spans.render,trailing,split)
+	assert(#shown == 4 and shown[1] == history and shown[2].text == translated.." " and shown[2].color == 31)
+	assert(shown[3] == mention and shown[4] == deleted)
+	table.remove(split,1)
+	split[303] = nil
+	shown = measure("split before mention",spans.render,trailing,split)
+	assert(#shown == 2 and shown[1].text == translated.." " and shown[2] == mention)
+
+	local mixed = row("<@1>"..source.." <@2>tail","<@1>"..translated.." <@2>end")
+	local image, label = {_raw="image",link="1"}, {text="@Bob",link="1"}
+	table.insert(split,1,mention)
+	split[303], split[304], split[305] = image, label, {text="tail"}
+	shown = measure("interleaved split prose",spans.render,mixed,split)
+	assert(#shown == 5 and shown[1] == mention and shown[2].text == translated.." ")
+	assert(shown[3] == image and shown[4] == label and shown[5].text == "end")
+	split[305] = {text="fail"}
+	shown = measure("interleaved late mismatch",spans.render,mixed,split)
+	assert(#shown == 4 and shown[1].text == "<@1>" and shown[4].text == "end")
+
+	local repeated = row(("<@1>Hello"):rep(100).."!",("<@1>안녕"):rep(100).."!")
+	local revisions = {}
+	for i=1,256 do
+		revisions[2*i-1], revisions[2*i] = mention, {text="Hello"}
+	end
+	revisions[512] = {text="Hello!",link="2"}
+	shown = measure("512 repeated incompatible boundaries",spans.render,repeated,revisions)
+	assert(#shown == 200 and shown[1].text == "<@1>" and shown[200].text == "안녕!")
+
+	local plain = row("Hello","안녕")
+	for _, gap in ipairs({{text=""},{_raw="image"}}) do
+		shown = spans.render(plain,{{text="He",color=31},gap,{text="llo"}})
+		assert(#shown == 1 and shown[1].text == "안녕" and not shown[1].color)
+		shown = spans.render(plain,{gap,{text="Hello",color=31},gap})
+		assert(#shown == 3 and shown[1] == gap and shown[2].color == 31 and shown[3] == gap)
+	end
+	local linked = row("[Hello](https://example.org)","[안녕](https://example.org)")
+	shown = spans.render(linked,{{text="He",link="1"},{text="llo",link="2"}})
+	assert(#shown == 1 and shown[1].text == "안녕" and not shown[1].link)
+	shown = spans.render(row("<@1><@2>","<@2><@1>"),{mention,image,label})
+	assert(#shown == 3 and shown[1] == image and shown[2] == label and shown[3] == mention)
+	local swapped = row("<@2> hello <@1>","<@1> 안녕 <@2>")
+	shown = spans.render(swapped,{image,label,{text=" hello "},mention})
+	assert(#shown == 4 and shown[1] == mention and shown[2].text == " 안녕 " and shown[3] == image and shown[4] == label)
+	for _, group in ipairs({{image,{text="Hello",link="1"}},{{text="Hello",link="1"},image}}) do
+		shown = spans.render(linked,group)
+		assert(#shown == 1 and shown[1].text == "안녕" and not shown[1].link)
+	end
+
+	local samples = row(("`sample`Hi😊"):rep(60),("`sample`안녕😊"):rep(60))
+	local code = {}
+	for i=1,60 do
+		code[3*i-2] = {text="sample",font="Mono"}
+		code[3*i-1], code[3*i] = {text="Hi"}, {text="😊"}
+	end
+	shown = measure("repeated inline code",spans.render,samples,code)
+	assert(#shown == 120 and shown[1] == code[1] and shown[119].font == "Mono" and shown[120].text == "안녕😊")
+	table.insert(code,1,history)
+	code[182] = deleted
+	shown = measure("decorated repeated inline code",spans.render,samples,code)
+	assert(#shown == 122 and shown[1] == history and shown[122] == deleted)
+	assert(shown[2] == code[2] and shown[120].font == "Mono" and shown[121].text == "안녕😊")
+end
+mixed_rows()
 collectgarbage()
 local host = cold()
 measure("startup empty", host.start)

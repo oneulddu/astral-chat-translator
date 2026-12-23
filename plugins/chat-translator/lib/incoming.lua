@@ -7,6 +7,7 @@ local i18n = require("lib.i18n")
 local label = i18n.label
 local incoming = {}
 local RETAINED, EDIT_MS, OVERLAY_BYTES = 512, 350, 8000
+local DELETE_MS <const> = 275
 local INSERT_BYTES <const> = 639
 local INSERT_NODES <const> = 32
 local MUTED <const> = "#B5BAC1"
@@ -18,20 +19,23 @@ fn incoming.register(rt, panels)
 	local views = setmetatable({}, {__mode = "k"})
 	local order = {}
 	local pending, cancel_drain = {}, nil
+	local confirming = {}
 	local fn clear_pending()
 		if cancel_drain then cancel_drain(); cancel_drain = nil end
 		pending = {}
+	end
+	local fn dequeue(row)
+		for i, item in ipairs(pending) do
+			if item == row then table.remove(pending, i); break end
+		end
+		row.queued = nil
+		if #pending == 0 then clear_pending() end
 	end
 	local fn drop(id, newest)
 		local row = rows:peek(id)
 		if not row then return end
 		rows:delete(id)
-		if row.queued and not newest then
-			for i, item in ipairs(pending) do
-				if item == row then table.remove(pending, i); break end
-			end
-			if #pending == 0 then clear_pending() end
-		end
+		if row.queued and not newest then dequeue(row) end
 		if newest then table.remove(order)
 		else
 			for i, key in ipairs(order) do if key == id then table.remove(order,i); break end end
@@ -41,6 +45,8 @@ fn incoming.register(rt, panels)
 		if not newest and row.shown and row.replaced then astral.ui.refresh() end
 	end
 	rt.reset[#rt.reset+1] = fn(switched)
+		for _, cancel in pairs(confirming) do cancel() end
+		confirming = {}
 		clear_pending()
 		while #order > 0 do drop(order[#order], true) end
 		if switched then deleted:clear() end
@@ -71,6 +77,7 @@ fn incoming.register(rt, panels)
 	local fn run(row, manual, refresh)
 		if not rt.observe() or rows:peek(row.id) != row then return end
 		if not manual and (not rt.ready or row.attempted or row.edit) then return end
+		if not manual and confirming[row.id] then row.deferred = true; return end
 		if rt.unresolved(row.channel) then return end
 		local prefs = rt.preferences(row.channel)
 		if not manual then
@@ -146,9 +153,29 @@ fn incoming.register(rt, panels)
 	local fn history(messages, channel)
 		for _, data in ipairs(messages or {}) do remember(data, channel) end
 	end
-	local fn remove(id)
-		drop(id)
-		deleted:set(id, true)
+	local fn cancel_delete(id)
+		if confirming[id] then confirming[id](); confirming[id] = nil end
+	end
+	local fn resume(row)
+		if row?.deferred then row.deferred = nil; run(row, false) end
+	end
+	local fn remove(id, channel)
+		cancel_delete(id)
+		local row = rows:peek(id)
+		channel ??= row?.channel
+		if row?.queued then dequeue(row); row.deferred = true end
+		-- Later gateway subscribers can keep the message in Discord's store.
+		confirming[id] = queue.after(DELETE_MS, fn()
+			confirming[id] = nil
+			local current = rows:peek(id)
+			channel ??= current?.channel
+			if channel and astral.discord.message(channel, id) then
+				resume(current)
+			else
+				drop(id)
+				deleted:set(id, true)
+			end
+		end)
 	end
 	local dispatch = astral.DispatchType
 	astral.events.on(astral.Event.Gateway, fn(event)
@@ -157,10 +184,13 @@ fn incoming.register(rt, panels)
 		if event.type == dispatch.MessageCreate then
 			local row = remember(data)
 			if row and not row.queued then run(row, false) end
-		elseif event.type == dispatch.MessageUpdate then remember(data, nil, true)
-		elseif event.type == dispatch.MessageDelete then remove(data.id)
+		elseif event.type == dispatch.MessageUpdate then
+			cancel_delete(data.id)
+			remember(data, nil, true)
+			resume(rows:peek(data.id))
+		elseif event.type == dispatch.MessageDelete then remove(data.id, data.channel_id)
 		elseif event.type == dispatch.MessageDeleteBulk then
-			for _, id in ipairs(data.ids) do remove(id) end
+			for _, id in ipairs(data.ids) do remove(id, data.channel_id) end
 		end
 	end, {dispatch.MessageCreate,dispatch.MessageUpdate,dispatch.MessageDelete,dispatch.MessageDeleteBulk})
 	astral.events.on(astral.Event.MessagesAhead, fn(event)
@@ -244,7 +274,7 @@ fn incoming.register(rt, panels)
 		local row = lookup(node)
 		if not row then return nil end
 		if not row.attempted and not row.edit and not row.queued then
-			enqueue(row)
+			if confirming[row.id] then row.deferred = true else enqueue(row) end
 		end
 		if row.reason and config.show_failure_reasons then return line(i18n.reason(row.reason), 12) end
 		if not row.result then return nil end

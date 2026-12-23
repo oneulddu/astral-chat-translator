@@ -20,6 +20,23 @@ end
 host.gateway(dispatch.MessageCreate,message("2","hello"))
 host.google("안녕")
 assert(host.displayed["2"].text == "안녕")
+do
+	local history = {text="hello",strike=true,color=12}
+	local marker = {text="rev\n",scale=0.8}
+	local body = {text="hello",color=34}
+	local attachment = {_raw="file"}
+	local tail = {text="end",color=56}
+	local decorated = {history,marker,body,attachment,tail}
+	local output = host.transform(decorated,node)
+	assert(#output == 5 and output[1] == history and output[2] == marker and output[4] == attachment and output[5] == tail)
+	assert(output[3].text == "안녕" and output[3].color == 34 and not output[3].strike)
+	assert(history.text == "hello" and history.strike and body.text == "hello" and body.color == 34)
+	host.messages["2"] = message("2","hello")
+	host.gateway(dispatch.MessageDelete,{id="2"})
+	host.advance(300)
+	assert(host.displayed["2"].text == "안녕" and #host.requests == 1)
+	host.messages["2"] = nil
+end
 local meta = card.build(node).children[1]
 assert(meta.row and meta.children[1].icon == "res://ic_mana_language")
 local footer = meta.children[2]
@@ -52,6 +69,8 @@ assert(collapsed[#collapsed].text == "Expand")
 card.press(node,"expand")
 assert(card_text(16) == mixed)
 host.gateway(dispatch.MessageDelete,{id="2"})
+assert(card.build(node))
+host.advance(300)
 assert(not card.build(node))
 astral.settings.set("display","dual")
 host.hooks.GET.response({path="/api/v9/channels/1/messages"},{body=astral.json.encode({message("3","history")})})
@@ -80,7 +99,15 @@ card.build({channel_id="1",message_id="4"})
 host.advance(0)
 host.google("다음")
 assert(host.displayed["4"] and not card.build({channel_id="1",message_id="4"}))
-host.gateway(dispatch.MessageDeleteBulk,{ids={"3","4"}})
+host.messages["4"] = message("4","ahead")
+host.gateway(dispatch.MessageCreate,message("401","removed"))
+host.google("삭제")
+host.gateway(dispatch.MessageDeleteBulk,{channel_id="1",ids={"3","4","401"}})
+host.advance(300)
+assert(host.displayed["4"].text == "다음" and not host.displayed["401"])
+host.messages["4"] = nil
+host.gateway(dispatch.MessageDeleteBulk,{ids={"4"}})
+host.advance(300)
 assert(not host.displayed["4"])
 host.gateway(dispatch.MessageCreate,message("5","bot",{id="6",bot=true}))
 host.gateway(dispatch.MessageCreate,message("6","self",{id="111"}))
@@ -104,13 +131,23 @@ host.google("# 제목\n`foo_bar` ||비밀||")
 assert(card_text(13) == "제목\nfoo_bar ▰▰▰")
 host.gateway(dispatch.MessageCreate,message("8","erase"))
 host.gateway(dispatch.MessageDelete,{id="8"})
+assert(not host.cancelled[#host.requests])
+host.advance(300)
 assert(host.cancelled[#host.requests])
+do
+	local count = #host.requests
+	host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={message("8","late")}})
+	assert(not card.build({channel_id="1",message_id="8"}))
+	host.advance(0)
+	assert(#host.requests == count)
+end
 
 astral.settings.set("replace_message_content",true)
 astral.settings.set("display","toggle")
 node.message_id = "9"
 local before = #host.requests
 local newest = message("9","updated")
+host.gateway(dispatch.MessageDelete,{id="9",channel_id="1"})
 newest.edited_timestamp = "2026-11-01T01:00:00.123456+00:00"
 host.gateway(dispatch.MessageUpdate,newest)
 local stale = message("9","outdated")
@@ -262,6 +299,15 @@ local rich = host.transform(native,{message_id="13"})
 assert(rich[1].text == "#chat" and rich[1].link == "4" and rich[3].text == "@Alice" and rich[3].bg == 123)
 assert(rich[5].text == "안녕" and rich[5].bold and rich[7]._raw == "image" and rich[7]._raw_count == 1)
 assert(rich[9].text == "사이트" and rich[9].link == "8" and rich[9].underline and rich[11].text == "@admin")
+do
+	local decorated = {{text="previous",strike=true}}
+	table.move(native,1,#native,2,decorated)
+	decorated[13] = {text="status"}
+	local output = host.transform(decorated,node)
+	assert(output[1] == decorated[1] and output[13] == decorated[13])
+	assert(output[2] == native[5] and output[4] == native[1] and output[8] == native[7])
+	assert(output[10].text == "사이트" and output[10].link == "8" and native[9].text == "site")
+end
 local bar = card.build(node)
 assert(bar.row and bar.children[2].text == "English → Korean")
 assert(bar.children[3].text == "Original" and bar.children[3].action == "flip")
@@ -446,4 +492,54 @@ local combined = host.transform({{text="first",bold=true,font="Italic"},{text=" 
 assert(#combined == 3 and combined[1].text == "both" and combined[1].bold and combined[1].font == "Italic")
 assert(combined[2].text == " bold" and combined[2].bold and not combined[2].font)
 assert(combined[3].text == " normal" and not combined[3].bold and not combined[3].font)
+do
+	node.message_id = "610"
+	host.gateway(dispatch.MessageCreate,message("610","new style"))
+	host.google("새 **스타일**")
+	local input = {{text="old"},{text="new ",color=73},{text="style",color=73},{text="tail"}}
+	local output = host.transform(input,node)
+	assert(output[2].text == "새 " and output[2].color == 73)
+	assert(output[3].text == "스타일" and output[3].bold and output[3].color == 73)
+	assert(not input[3].bold and input[3].text == "style")
+	input[3].color = 74
+	assert(not host.transform(input,node)[3].color)
+	local boundary = {}
+	for i=1,509 do boundary[i] = {text="old"} end
+	boundary[510], boundary[511] = {text="new style"}, {text=("x"):rep(8192)}
+	output = host.transform(boundary,node)
+	assert(#output == 512 and output[510].text == "새 " and output[512] == boundary[511])
+	boundary[512] = {text="extra"}
+	output = host.transform(boundary,node)
+	assert(#output == 2 and output[1].text == "새 " and output[2].bold)
+	boundary[512] = nil
+	boundary[511].text = ("x"):rep(8193)
+	assert(#host.transform(boundary,node) == 2)
+end
+do
+	local count = #host.requests
+	local queued = message("611","still here")
+	host.messages["611"] = queued
+	host.emit(astral.Event.MessagesAhead,{channel_id="1",messages={queued}})
+	node.message_id = "611"
+	card.build(node)
+	host.gateway(dispatch.MessageDelete,{id="611"})
+	card.build(node)
+	host.advance(200)
+	assert(#host.requests == count)
+	host.advance(100)
+	assert(#host.requests == count+1)
+	host.google("여기")
+	assert(host.displayed["611"].text == "여기")
+	host.advance(16000)
+	host.gateway(dispatch.MessageDelete,{id="611"})
+	assert(next(host.timers))
+	astral.settings.set("display","dual")
+	assert(not next(host.timers))
+	local ids = {}
+	for i=1,100 do ids[i] = tostring(700+i) end
+	host.gateway(dispatch.MessageDeleteBulk,{ids=ids})
+	assert(next(host.timers) and host.max_timers <= 64)
+	astral.on_stop()
+	assert(not next(host.timers))
+end
 print("incoming ok")
