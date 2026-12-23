@@ -11,6 +11,7 @@ local letters = regex.new([[/\p{L}/u]])
 local nonletters = regex.new([[/\P{L}+/gu]])
 local markup = regex.new([=[/\\[\\`*_~|\[\]()<>#]|`+|<https?:\/\/[^\s>]+>|(?:\]\()?https?:\/\/[^\s<>()`|]+(?:\([^\s<>()`|]*\)[^\s<>()`|]*)*|<a?:[\w~]+:\d+>|<@[!&]?\d+>|<#\d+>|<\/[^:>\r\n]+:\d+>|<t:-?\d+(?::[tTdDfFRsS])?>|<id:(?:customize|browse|guide|linked-roles|home)>|@(?:everyone|here)\b|\[|\*+|_+|~~|\|\||[]+/iu]=])
 local heading = regex.new([=[/^\s*(?:>{1,3}|#{1,3}|-#)[ \t]+/]=])
+local list_item = regex.new([=[/^[ \t]*(?:[-*]|[0-9]{1,9}\.)[ \t]+/]=])
 local marker = regex.new([=[/(?:^|\n)\s*(?:-#\s*)?(?:\*?\((?:translated|번역됨)\)\*?|translated from\s+[^\n]+|translated by chattranslator|번역됨)\s*$|`\([^`\n]+\s→\s[^`\n]+\)`\s*$/iu]=])
 local scripts = {
 	ko = regex.new([[/^\p{Hangul}+$/u]]),
@@ -98,6 +99,7 @@ local fn inline(line, literal, protect)
 		end
 	end
 	literal(line:sub(cursor))
+	return head_end != nil or list_item:search(line) != nil
 end
 
 local fn fence(line)
@@ -184,6 +186,7 @@ fn text.prepare(input)
 		token(fragment)
 	end
 	local cursor, opened, block_start, has_fence = 1, nil, nil, false
+	local has_block = false
 	while cursor <= #input do
 		local eol, tail = input:find("[\r\n]", cursor)
 		eol ??= #input + 1
@@ -198,6 +201,7 @@ fn text.prepare(input)
 				inline(line:sub(start), literal, protect)
 			end
 		elseif run then
+			has_block = true
 			local _, finish = line:find(run, start, true)
 			if finish then
 				protect(line:sub(1, finish))
@@ -206,7 +210,7 @@ fn text.prepare(input)
 				opened, block_start, has_fence = run, cursor, true
 			end
 		else
-			inline(line, literal, protect)
+			has_block = inline(line, literal, protect) or has_block
 		end
 		if not opened then literal(input:sub(eol, tail)) end
 		cursor = tail + 1
@@ -291,7 +295,7 @@ fn text.prepare(input)
 	end
 	local visible = table.concat(plain)
 	return { body = table.concat(body), plain = visible, restore = restore, display = display, layout = layout,
-		has_fence = has_fence, meaningful = letters:search(visible) != nil }
+		has_fence = has_fence, has_block = has_block, meaningful = letters:search(visible) != nil }
 end
 
 -- Bing counts UTF-16 units, not bytes or graphemes.

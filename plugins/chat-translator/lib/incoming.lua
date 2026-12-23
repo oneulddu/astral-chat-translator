@@ -99,7 +99,9 @@ fn incoming.register(rt, panels)
 				local formatted = text.prepare(result.text)
 				local short, long, stop = formatted.display(config.collapse_at)
 				view = {short = short, long = long, stop = stop, full = long and formatted.display(0) or short}
-				view.replace = config.replace_message_content and config.display != "dual" and #result.text <= OVERLAY_BYTES
+				-- Astral replaces one text node, not the surrounding list markers or quote views.
+				view.replace = config.replace_message_content and config.display != "dual" and not prepared.has_block
+					and #result.text <= OVERLAY_BYTES
 				if view.replace then
 					view.source = prepared.layout()
 					view.translated = formatted.layout()

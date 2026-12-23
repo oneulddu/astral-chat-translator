@@ -236,9 +236,24 @@ host.gateway(dispatch.MessageCreate,message("320","**hello** ||secret||"))
 host.google("\u{E000}0\u{E001}안녕\u{E000}1\u{E001} \u{E000}2\u{E001}비밀\u{E000}3\u{E001}")
 assert(card_text(14) == "hello ▰▰▰")
 astral.settings.set("show_original",false)
+local fn token(n) return "\u{E000}" .. n .. "\u{E001}" end
+do
+	local url = "https://example.com/docs/audio-speech"
+	node.message_id = "510"
+	host.gateway(dispatch.MessageCreate,message("510","@everyone\nUpdate:\n- temperature, top_p, top_k\n- response_format: wav\nDetails: "..url))
+	host.google(token(0).."\n업데이트:\n- temperature, top_p, top_k\n- response_format: wav\n세부 사항: "..token(1))
+	local intro = {{text="@everyone",link="0"},{text="\n"},{text="Update:"}}
+	assert(not host.transform(intro,node))
+	assert(card_text(16) == "@everyone\n업데이트:\n- temperature, top_p, top_k\n- response_format: wav\n세부 사항: "..url)
+	card.press(node,"flip")
+	assert(card.build(node).children[2].action == "flip" and card_text(16) == "")
+	node.message_id = "511"
+	host.gateway(dispatch.MessageCreate,message("511","> **quote**\nDetails"))
+	host.google(token(0)..token(1).."인용"..token(2).."\n세부 사항")
+	assert(not host.transform({{text="quote",bold=true}},node) and card_text(16) == "인용\n세부 사항")
+end
 node.message_id = "13"
 host.gateway(dispatch.MessageCreate,message("13","<@1> **hello** <#2> <:yay:3> [site](https://example.com) <@&4>"))
-local fn token(n) return "\u{E000}" .. n .. "\u{E001}" end
 host.google(token(3).." "..token(0).." "..token(1).."안녕"..token(2).." "..token(4).." "..token(5).."사이트"..token(6).." "..token(7))
 local native = {{text="@Alice",link="0",bg=123},{text=" "},{text="hello",bold=true},{text=" "},
 	{text="#chat",link="4"},{text=" "},{link="6",_raw="image",_raw_count=1},{text=" "},
@@ -377,14 +392,23 @@ for _, mode in ipairs({"dual","translated"}) do
 	host.gateway(dispatch.MessageCreate,message(mode,intro.."\n```js\nx\n``` ||secret||"..ending))
 	host.action("Translate",node)
 	host.google("Title\n"..token(0).." "..token(1).."secret"..token(2)..ending)
-	local size = mode == "dual" and 16 or 14
-	local clean = (mode == "dual" and "Title" or intro).."\nx ▰▰▰"..ending
-	assert(card_text(size) == (mode == "dual" and "Title\nx ▰▰▰ after th…" or clean))
+	assert(not host.transform({{text=intro}},node))
+	assert(card_text(16) == "Title\nx ▰▰▰ after th…")
 	card.press(node,"expand")
-	assert(card_text(size) == clean)
+	assert(card_text(16) == "Title\nx ▰▰▰"..ending)
 	host.action("Copy translation",node)
 	assert(host.copied == "Title\n```js\nx\n``` ||secret||"..ending)
 end
+node.message_id = "512"
+host.gateway(dispatch.MessageCreate,message("512","Update:\n```x```\nDetails"))
+host.google("소식:\n"..token(0).."\n세부 사항")
+assert(not host.transform({{text="Update:"}},node) and card_text(16) == "소식:\nx\n세부 사항")
+node.message_id = "513"
+host.gateway(dispatch.MessageCreate,message("513","Start `x` ||secret|| after the hidden text"))
+host.google("Title "..token(0).." "..token(1).."secret"..token(2).." after the hidden text")
+assert(host.displayed["513"].text == "Title " and card_text(14) == "Start x ▰▰▰ after the hidden text")
+card.press(node,"expand")
+assert(card_text(14) == "Start x ▰▰▰ after the hidden text")
 local prose = "Use foo__bar and 2 ** 3 ~~ ](https://example.org)"
 astral.settings.set("collapse_at",50)
 astral.settings.set("display","dual")
