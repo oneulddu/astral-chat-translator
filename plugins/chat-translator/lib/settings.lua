@@ -57,12 +57,11 @@ fn settings.register(open, changed)
 		for _, row in ipairs(settings.rows) do
 			local key, default, kind = row[1], row[2], row[3]
 			if settings.sections[key] then section = label(settings.sections[key]) end
-			local title = label(key)
+			local title, subtitle = label(key), i18n.hint(key)
 			if type(default) == "boolean" then
-				astral.settings.switch(key, title, default, { section = section,
-					subtitle = key == "preview" and astral.i18n.t("PREVIEW_HINT") or nil })
+				astral.settings.switch(key, title, default, { section = section, subtitle = subtitle })
 			elseif type(default) == "number" then
-				astral.settings.number(key, title, { section = section, default = default, min = row[3], max = row[4], step = row[5] })
+				astral.settings.number(key, title, { section = section, subtitle = subtitle, default = default, min = row[3], max = row[4], step = row[5] })
 			elseif kind then
 				local selected
 				if kind == "language" then
@@ -72,15 +71,14 @@ fn settings.register(open, changed)
 					if not selected then selected = default; i18n.notify("language") end
 				end
 				local value = astral.settings.choice(key, title, settings.options(row), default,
-					{ section = section, searchable = kind == "language" })
+					{ section = section, subtitle = subtitle, searchable = kind == "language" })
 				if selected and value != selected then astral.settings.set(key, selected) end
 			else
-				astral.settings.text(key, title, default, { section = section })
+				astral.settings.text(key, title, default, { section = section, subtitle = subtitle })
 			end
 		end
 		for _, key in ipairs(settings.buttons) do
-			astral.settings.button(key, label(key), || -> open(key), {section = label("tools"),
-				subtitle = key == "status" and astral.i18n.t("STATUS_HINT") or nil})
+			astral.settings.button(key, label(key), || -> open(key), {section = label("tools"), subtitle = i18n.hint(key)})
 		end
 		updating = false
 	end

@@ -180,10 +180,13 @@ fn incoming.register(rt, panels)
 		local message = astral.discord.message(node.channel_id, node.message_id)
 		if message then return remember(message, node.channel_id) end
 	end
-	local fn line(value, size, action)
+	local fn line(value, size, action, title)
 		return {type = "text", text = value, size = size, color = action and "#8EA1E1" or size <= 12 and MUTED or "text",
-			action = action, label = action and value or nil, bold = action != nil,
+			action = action, label = action and (title or value) or nil, bold = action != nil,
 			padding = action and {6,3,6,3} or nil}
+	end
+	local fn language_icon()
+		return {type="image", icon="res://ic_mana_language", width=14, height=14, color=MUTED, margin={0,0,4,0}}
 	end
 	local fn bar(children)
 		return {type="view", row=true, align="center", children=children}
@@ -204,9 +207,9 @@ fn incoming.register(rt, panels)
 			capacity -= 4
 			local pages = math.ceil(#chunks / capacity)
 			local controls = {}
-			if page > 1 then controls[1] = line("←", 16, "page-" .. (page-1)) end
+			if page > 1 then controls[1] = line("←", 16, "page-" .. (page-1), label("previous")) end
 			controls[#controls+1] = line(page .. "/" .. pages, 12)
-			if page < pages then controls[#controls+1] = line("→", 16, "page-" .. (page+1)) end
+			if page < pages then controls[#controls+1] = line("→", 16, "page-" .. (page+1), label("next_page")) end
 			pager = bar(controls)
 			pager.justify = "center"
 		end
@@ -243,16 +246,17 @@ fn incoming.register(rt, panels)
 		end
 		if row.reason and config.show_failure_reasons then return line(i18n.reason(row.reason), 12) end
 		if not row.result then return nil end
-		if not row.shown then return line(label("show"), 13, "flip") end
-		local items, controls = {}, {}
 		local compact = config.display == "compact"
-		if not compact and not config.simple_mode then
-			controls[1] = {type="image", icon="res://ic_mana_language", width=14, height=14,
-				color=MUTED, margin={0,0,4,0}}
-			controls[2] = line(pair(row),12)
+		local minimal = compact or config.simple_mode
+		if not row.shown then
+			local show = line(label("show"), 13, "flip")
+			return minimal and show or bar({language_icon(), show})
 		end
-		if not row.replaced or config.display == "toggle" or not compact and not config.simple_mode then
-			controls[#controls+1] = line(label(row.replaced and "original" or "hide"),13,"flip")
+		local items, controls = {}, {}
+		if not minimal then controls = {language_icon(), line(pair(row),12)} end
+		if not row.replaced or config.display == "toggle" or not minimal then
+			local restores = row.replaced and not config.show_original
+			controls[#controls+1] = line(label(restores and "original" or "hide"),13,"flip")
 		end
 		if row.long then controls[#controls+1] = line(label(row.expanded and "collapse" or "expand"), 13, "expand") end
 		if #controls > 0 then items[1] = bar(controls) end

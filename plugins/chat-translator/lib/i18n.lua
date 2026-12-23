@@ -60,9 +60,53 @@ local words = {
 	no_channel = {"Open a channel first", "먼저 채널을 여세요"}, duplicate = {"Duplicate send blocked", "중복 전송 차단"},
 	send_failed = {"Message not sent", "메시지 전송 실패"}, success = {"Connected", "연결 성공"},
 	ignore_help = {"user / channel / guild + ID", "user / channel / guild + ID"},
-	next_page = {"More", "다음"}, key_hint = {"Enter a new key (visible)", "새 키 입력 (화면에 표시됨)"},
-	remaining = {"Remaining", "남은 글자 수"}, billing = {"Billing period", "청구 기간"}, cleared = {"Cleared", "지웠습니다"}
+	next_page = {"Next", "다음"}, key_hint = {"Enter a new key (visible)", "새 키 입력 (화면에 표시됨)"},
+	remaining = {"Remaining", "남은 글자 수"}, billing = {"Billing period", "청구 기간"}, cleared = {"Cleared", "지웠습니다"},
+	state_off = {"Auto-translation is off", "자동 번역 꺼짐"}, state_incoming = {"Translating incoming", "받은 메시지 번역 중"},
+	state_outgoing = {"Translating outgoing", "보낼 메시지 번역 중"}, state_both = {"Translating both ways", "양방향 번역 중"},
+	state_once = {"Translating your next message", "다음 메시지 한 번 번역"},
+	ignored_channel = {"This channel is ignored, so auto-translation is paused.", "이 채널을 무시 중이라 자동 번역이 멈춰 있습니다."},
+	ignored_guild = {"This server is ignored, so auto-translation is paused.", "이 서버를 무시 중이라 자동 번역이 멈춰 있습니다."},
+	ignore_hint = {"Auto-translation skips these users, channels and servers.", "여기 있는 사용자, 채널, 서버는 자동 번역하지 않습니다."},
+	ignore_empty = {"Nothing is ignored", "무시 중인 항목이 없습니다"},
+	ignore_how = {"Add an ID above, or use a message's translator options.", "위에 ID를 입력하거나 메시지의 번역 옵션에서 추가하세요."},
+	key_set = {"Set", "설정됨"}, key_placeholder = {"Paste API key", "API 키 붙여넣기"},
+	hit_rate = {"Hit rate", "적중률"}, out_of_range = {"Enter a value within the range", "범위 안의 값을 입력하세요"},
+	unsent = {"Your message has not been sent.", "메시지는 아직 전송되지 않았습니다."}
 }
+local hints = {
+	fallback = {"DeepL only. Other errors are not redirected.", "DeepL에만 적용되며 다른 오류에는 대체하지 않습니다."},
+	region = {"Needed for regional or multi-service Azure keys.", "지역별 또는 다중 서비스 Azure 키에 필요합니다."},
+	endpoint = {"Change only for a regional or custom Azure resource.", "지역별 또는 사용자 지정 Azure 리소스일 때만 바꾸세요."},
+	incoming = {"Applies to the open channel. Channel and server settings take priority.", "열린 채널에 적용되며 채널·서버별 설정이 우선합니다."},
+	outgoing = {"Translates messages as you send them.", "메시지를 보낼 때 번역합니다."},
+	preview = {"Review both versions before choosing which to send.", "원문과 번역문을 비교하고 보낼 내용을 선택하세요."},
+	replace_message_content = {"Only on your screen. When off, translations appear in a card below.", "내 화면에만 적용됩니다. 끄면 번역문이 아래 카드로 표시됩니다."},
+	show_original = {"Adds the original below a replaced message.", "대체된 메시지 아래에 원문을 함께 표시합니다."},
+	display = {"How translations appear under messages.", "메시지에 번역을 표시하는 방식입니다."},
+	shortcuts = {"iOS hardware keyboards: ⌘⇧T incoming, ⌘⌥T next message.", "iOS 외장 키보드: ⌘⇧T 수신 번역, ⌘⌥T 다음 메시지."},
+	simple_mode = {"Hides the language pair and extra controls.", "언어 정보와 추가 버튼을 숨깁니다."},
+	skip_translated = {"Skips messages already marked as translated.", "이미 번역 표시가 있는 메시지를 건너뜁니다."},
+	show_failure_reasons = {"Shows why a message was not translated.", "번역되지 않은 이유를 메시지에 표시합니다."},
+	max_chars = {"Longer messages are skipped. 0 means no limit.", "더 긴 메시지는 건너뜁니다. 0이면 제한이 없습니다."},
+	max_lines = {"Longer messages are skipped. 0 means no limit.", "더 긴 메시지는 건너뜁니다. 0이면 제한이 없습니다."},
+	collapse_at = {"Longer translations start collapsed. 0 never collapses.", "더 긴 번역문은 접어서 표시합니다. 0이면 접지 않습니다."},
+	confidence = {"Hides less certain Google results. 0 shows all.", "확실하지 않은 Google 번역을 숨깁니다. 0이면 모두 표시합니다."},
+	concurrency = {"Lower this if the provider limits your requests.", "번역 서비스가 요청을 제한하면 낮추세요."},
+	max_entries = {"0 turns off saved translations.", "0이면 번역을 저장하지 않습니다."},
+	ttl_days = {"0 turns off saved translations.", "0이면 번역을 저장하지 않습니다."},
+	status = {"Change languages and translation for the current channel.", "현재 채널의 번역 여부와 언어를 변경합니다."},
+	deep_key = {"Required for DeepL Free or Pro.", "DeepL Free 또는 Pro에 필요합니다."},
+	azure_key = {"Required for Azure Translator.", "Azure Translator에 필요합니다."},
+	usage = {"Shows characters used and remaining.", "사용한 글자 수와 남은 글자 수를 표시합니다."},
+	connection = {"Sends a short test to the selected provider.", "선택한 번역 서비스로 짧은 문장을 보내 확인합니다."},
+	ignore_list = {"Users, channels and servers that are not auto-translated.", "자동 번역하지 않을 사용자, 채널, 서버입니다."},
+	cache = {"View or clear saved translations.", "저장된 번역을 확인하거나 지웁니다."},
+	export = {"Copies your settings as JSON. API keys are left out.", "API 키를 뺀 설정을 JSON으로 복사합니다."}
+}
+local fn localized(pair)
+	return pair[i18n.locale() == "ko" and 2 or 1]
+end
 
 fn i18n.locale()
 	local selected = astral.settings.get("locale", "auto")
@@ -70,8 +114,10 @@ fn i18n.locale()
 	return selected
 end
 fn i18n.label(key)
-	local pair = words[key] or words.failed
-	return pair[i18n.locale() == "ko" and 2 or 1]
+	return localized(words[key] or words.failed)
+end
+fn i18n.hint(key)
+	return hints[key] and localized(hints[key])
 end
 fn i18n.reason(key)
 	return i18n.label(key == "endpoint" and "endpoint_error" or key)

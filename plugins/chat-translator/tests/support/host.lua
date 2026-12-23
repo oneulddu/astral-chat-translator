@@ -1,7 +1,7 @@
 astral.platform = ASTRAL_TEST_PLATFORM
 local host = {
 	now = 1000000, account = "111", requests = {}, cancelled = {}, timers = {}, max_timers = 0,
-	files = {}, secrets = {}, storage = {}, settings = {}, buttons = {}, choices = {}, notices = {},
+	files = {}, secrets = {}, storage = {}, settings = {}, buttons = {}, choices = {}, notices = {}, subtitles = {},
 	toasts = {}, hooks = {}, actions = {}, inserts = {}, keys = {}, events = {}, held = {},
 	released = {}, responded = {}, deleted = {}, posted = {}, messages = {}, guilds = {}, stored = {}
 }
@@ -116,22 +116,27 @@ astral.files = {
 		return entries
 	end
 }
-local fn declare(key, title, default)
+local fn describe(key, title, options)
 	assert(#title <= 64 and #key <= 48,key)
+	assert(options?.subtitle == nil or type(options.subtitle) == "string" and options.subtitle != "",key)
+	host.subtitles[key] = options?.subtitle
+end
+local fn declare(key, title, default, options)
+	describe(key,title,options)
 	host.settings[key] ??= default
 	return host.settings[key]
 end
 astral.settings = {
 	get = |key| -> host.settings[key],
 	set = fn(key,value) host.settings[key] = value end,
-	switch = declare, text = declare, number = |key,title,options| -> declare(key,title,options.default),
+	switch = declare, text = declare, number = |key,title,options| -> declare(key,title,options.default,options),
 	choice = fn(key,title,options,default,flags)
 		assert(#options <= (flags.searchable and 256 or 64))
 		host.choices[key] = options
-		return declare(key,title,default)
+		return declare(key,title,default,flags)
 	end,
-	button = fn(key,_title,callback) host.buttons[key] = callback end,
-	notice = fn(key,title) host.notices[key] = title end
+	button = fn(key,title,callback,options) describe(key,title,options); host.buttons[key] = callback end,
+	notice = fn(key,title,options) describe(key,title,options); host.notices[key] = title end
 }
 astral.i18n = {locale = "en-US", t = |key| -> key}
 astral.discord = {
@@ -224,6 +229,11 @@ fn host.walk(tree,visit)
 	visit(tree)
 	for _, child in ipairs(tree.children or {}) do host.walk(child,visit) end
 end
+fn host.find(tree,key,value)
+	local found
+	host.walk(tree,fn(node) if node[key] == value then found ??= node end end)
+	return found
+end
 local fn find_option(items,title)
 	for _, item in ipairs(items or {}) do
 		if item.action and (item.label or item.text) == title then return item end
@@ -231,10 +241,12 @@ local fn find_option(items,title)
 		if found then return found end
 	end
 end
-fn host.option(title)
+fn host.has_option(title)
 	local spec = host.sheet.spec
 	return find_option(spec.header,title) or find_option(spec.items,title) or find_option(spec.footer,title)
-		or error("No option: " .. title)
+end
+fn host.option(title)
+	return host.has_option(title) or error("No option: " .. title)
 end
 local fn render_sheet(sheet, spec)
 	sheet.spec = spec
@@ -273,7 +285,10 @@ astral.ui = {
 		render_sheet(host.sheet,spec)
 		return host.sheet
 	end,
-	sheet_update = render_sheet,
+	sheet_update = fn(sheet,spec)
+		assert(not sheet.closed,"update after close")
+		render_sheet(sheet,spec)
+	end,
 	sheet_close = fn(sheet) sheet.closed = true; sheet.press("closed") end
 }
 fn host.action(title,node)

@@ -106,17 +106,21 @@ fn outgoing.register(rt)
 			local primary = result and "send_translation" or "retry"
 			local copy = result and "copy_translation" or "copy_original"
 			local locale = i18n.locale()
-			local pair = languages.name(prefs.out_from, locale) .. " → " .. languages.name(prefs.out_to, locale)
-			local items = {
-				ui.card({
-					{type="text", text=pair, size=13, bold=true, color=result and "link" or "danger"},
-					{type="text", text=result and result.text or i18n.reason(reason), size=16, color=result and "primary" or "danger"}
-				}, result != nil),
-				ui.card({
-					{type="text", text=label("original"), size=13, bold=true, color="muted"},
-					{type="text", text=item.content, color="muted"}
-				})
-			}
+			local source = result?.detected ?? ""
+			if source == "" or source == "auto" then source = prefs.out_from end
+			local pair = languages.name(source, locale) .. " → " .. languages.name(prefs.out_to, locale)
+			local original = ui.card({
+				{type="text", text=label("original"), size=13, bold=true, color="muted"},
+				{type="text", text=item.content, color=result and "muted" or "primary"}
+			})
+			local items = {result and ui.card({
+				{type="text", text=pair, size=13, bold=true, color="link"},
+				{type="text", text=result.text, size=16, color="primary"}
+			}, ui.ACCENT) or ui.card({
+				{type="text", text=pair, size=13, color="muted"},
+				{type="text", text=i18n.reason(reason), size=16, bold=true, color="danger"},
+				{type="text", text=label("unsent"), size=13, color="muted"}
+			}, ui.DANGER), original}
 			local footer = {
 				ui.buttons({ui.button(label(primary), primary, astral.ButtonStyle.Primary)}),
 				ui.buttons({ui.button(label("send_original"), "send_original")}),

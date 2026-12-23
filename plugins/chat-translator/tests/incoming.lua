@@ -25,11 +25,13 @@ assert(meta.row and meta.children[1].icon == "res://ic_mana_language")
 local footer = meta.children[2]
 assert(footer.text == "English → Korean" and footer.size == 12 and footer.color == 0xFFB5BAC1)
 assert(card.build(node).children[3].text == "hello")
+assert(host.find(card.build(node),"action","flip").text == "Hide translation")
+assert(host.find(card.build(node),"text","Original").action == nil)
 host.action("Copy translation",node)
 assert(host.copied == "안녕")
 for _ = 1,3 do
 	host.action("Hide translation",node)
-	assert(not host.displayed["2"] and card.build(node).action == "flip")
+	assert(not host.displayed["2"] and host.find(card.build(node),"action","flip").text == "Show translation")
 	host.action("Show translation",node)
 	assert(host.displayed["2"].text == "안녕")
 end
@@ -118,7 +120,9 @@ host.gateway(dispatch.MessageUpdate,stale)
 host.advance(350)
 assert(#host.requests == before+1 and host.requests[#host.requests].options.url:find("&q=updated",1,true))
 host.google("최신")
-assert(not host.displayed["9"] and card.build(node).text == "Show translation")
+local hidden = card.build(node)
+assert(not host.displayed["9"] and hidden.row and hidden.children[1].icon == "res://ic_mana_language")
+assert(hidden.children[2].text == "Show translation" and hidden.children[2].action == "flip")
 host.action("Show translation",node)
 assert(host.displayed["9"].text == "최신")
 host.action("Hide translation",node)
@@ -145,6 +149,8 @@ for page=1,3 do
 			collected[#collected+1] = child.text
 		elseif child.action then
 			actions[child.action] = child.text
+			if child.text == "←" then assert(child.label == "Previous") end
+			if child.text == "→" then assert(child.label == "Next") end
 		elseif child.text == "English → Korean" then has_footer = true end
 	end)
 	assert(has_footer and actions.expand == "Collapse" and actions.flip == "Hide translation")
@@ -165,7 +171,7 @@ assert(back_actions["page-1"] and back_actions["page-3"])
 card.press(node,"expand")
 assert(card_text(16):sub(-3) == "…")
 card.press(node,"flip")
-assert(card.build(node).text == "Show translation")
+assert(host.find(card.build(node),"text","Show translation"))
 local start = #host.requests
 for _, base in ipairs({100,200}) do
 	local history = {}
@@ -187,7 +193,7 @@ for _, base in ipairs({100,200}) do
 		start += 1
 		assert(#host.requests == start and host.requests[start].options.url:find("&q=history"..node.message_id,1,true))
 		host.google("기록"..node.message_id)
-		assert(card.build(node).text == "Show translation")
+		assert(host.find(card.build(node),"text","Show translation"))
 	end
 end
 local visible = {
@@ -245,7 +251,7 @@ local bar = card.build(node)
 assert(bar.row and bar.children[2].text == "English → Korean")
 assert(bar.children[3].text == "Original" and bar.children[3].action == "flip")
 card.press(node,bar.children[3].action)
-local restore = card.build(node)
+local restore = host.find(card.build(node),"action","flip")
 assert(not host.transform(native,node) and restore.text == "Show translation")
 card.press(node,restore.action)
 assert(host.transform(native,node)[5].text == "안녕")
@@ -357,6 +363,7 @@ host.gateway(dispatch.MessageCreate,message("14","hello again"))
 host.google("다시 안녕")
 assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
 host.action("Hide translation",node)
+assert(card.build(node).text == "Show translation")
 card.press(node,card.build(node).action)
 assert(host.displayed["14"].text == "다시 안녕" and not card.build(node))
 astral.settings.set("simple_mode",false)
