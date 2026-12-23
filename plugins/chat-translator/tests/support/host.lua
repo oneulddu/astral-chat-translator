@@ -1,4 +1,7 @@
 astral.platform = ASTRAL_TEST_PLATFORM
+fn astral.mark_task(task)
+	assert(coroutine.status(task) == "suspended")
+end
 local host = {
 	now = 1000000, account = "111", requests = {}, cancelled = {}, timers = {}, max_timers = 0,
 	files = {}, secrets = {}, storage = {}, settings = {}, buttons = {}, choices = {}, notices = {}, subtitles = {},

@@ -22,8 +22,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           curl --fail --silent --show-error --location -o astral-dev.tgz \
-            https://github.com/astral-app/astral/releases/download/v0.22.0/astral-dev-x86_64-unknown-linux-gnu.tgz
-          echo 'c39826531eea7000a69dc03ca7b98aa4b97c42903e77376004f751ae4aac706e  astral-dev.tgz' | sha256sum --check
+            https://github.com/astral-app/astral/releases/download/v0.39.0/astral-dev-x86_64-unknown-linux-gnu.tgz
+          echo 'ff1d62d764bb194e334f1bdc5bfdc8da7f5b477220425f0095290b50ff6aae5d  astral-dev.tgz' | sha256sum --check
           tar -xzf astral-dev.tgz astral-dev
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: astral-dev lint plugins/chat-translator

@@ -361,9 +361,9 @@ fn text.result_reason(result, input, target, rules)
 	if result.service == "google" and result.confidence and result.confidence < rules.confidence then return "low_confidence" end
 end
 
-fn text.resolve(global, overrides, channel, guild)
+fn text.resolve(base, overrides, channel, guild)
 	local prefs = {}
-	for _, layer in ipairs({ global, overrides["guild:" .. (guild or "")] or {}, overrides["channel:" .. (channel or "")] or {} }) do
+	for _, layer in ipairs({ base, overrides["guild:" .. (guild or "")] or {}, overrides["channel:" .. (channel or "")] or {} }) do
 		for key, value in pairs(layer) do prefs[key] = value end
 	end
 	return prefs

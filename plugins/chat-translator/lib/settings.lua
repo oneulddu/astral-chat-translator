@@ -55,26 +55,26 @@ fn settings.register(open, changed)
 		local section = label("general")
 		astral.settings.notice("privacy", section, { subtitle = astral.i18n.t("PRIVACY") })
 		for _, row in ipairs(settings.rows) do
-			local key, default, kind = row[1], row[2], row[3]
+			local key, initial, kind = row[1], row[2], row[3]
 			if settings.sections[key] then section = label(settings.sections[key]) end
 			local title, subtitle = label(key), i18n.hint(key)
-			if type(default) == "boolean" then
-				astral.settings.switch(key, title, default, { section = section, subtitle = subtitle })
-			elseif type(default) == "number" then
-				astral.settings.number(key, title, { section = section, subtitle = subtitle, default = default, min = row[3], max = row[4], step = row[5] })
+			if type(initial) == "boolean" then
+				astral.settings.switch(key, title, initial, { section = section, subtitle = subtitle })
+			elseif type(initial) == "number" then
+				astral.settings.number(key, title, { section = section, subtitle = subtitle, default = initial, min = row[3], max = row[4], step = row[5] })
 			elseif kind then
 				local selected
 				if kind == "language" then
 					local service = astral.settings.values.service
-					default = languages.language_option_code(default, service)
-					selected = languages.language_option_code(astral.settings.get(key, default), service)
-					if not selected then selected = default; i18n.notify("language") end
+					initial = languages.language_option_code(initial, service)
+					selected = languages.language_option_code(astral.settings.get(key, initial), service)
+					if not selected then selected = initial; i18n.notify("language") end
 				end
-				local value = astral.settings.choice(key, title, settings.options(row), default,
+				local value = astral.settings.choice(key, title, settings.options(row), initial,
 					{ section = section, subtitle = subtitle, searchable = kind == "language" })
 				if selected and value != selected then astral.settings.set(key, selected) end
 			else
-				astral.settings.text(key, title, default, { section = section, subtitle = subtitle })
+				astral.settings.text(key, title, initial, { section = section, subtitle = subtitle })
 			end
 		end
 		for _, key in ipairs(settings.buttons) do
